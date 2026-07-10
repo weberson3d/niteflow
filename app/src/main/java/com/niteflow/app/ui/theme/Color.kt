@@ -11,7 +11,7 @@ val CardBorder = Color(0xFF2E3440)
 
 val LiveHigh = Color(0xFFE8483F)
 val LiveMedium = Color(0xFFF5B841)
-val LiveLow = Color(0xFF8B93A1)
+val LiveLow = Color(0xFF35D07F)
 
 val RatingGold = Color(0xFFF5B841)
 val PresenceBlue = Color(0xFF4C8DFF)

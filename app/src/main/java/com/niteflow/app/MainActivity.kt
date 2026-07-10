@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -81,6 +82,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.ImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.niteflow.app.ui.theme.CardBorder
 import com.niteflow.app.ui.theme.LiveHigh
 import com.niteflow.app.ui.theme.LiveLow
@@ -110,7 +113,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             NiteflowTheme {
-                NearbyPlacesCloneApp()
+                // Gate de permissão: o app só avança para as telas principais
+                // quando a localização é concedida (pré-requisito do Niteflow).
+                val context = LocalContext.current
+                if (LocationClient.hasLocationPermission(context)) {
+                    NearbyPlacesCloneApp()
+                } else {
+                    LocationPermissionGate()
+                }
             }
         }
     }
@@ -125,7 +135,7 @@ private enum class RootScreen(val label: String) {
 
 private enum class MapListMode { Map, List }
 
-private data class Place(
+internal data class Place(
     val id: Int,
     val name: String,
     val category: String,
@@ -135,13 +145,20 @@ private data class Place(
     val occupancyPct: Int,
     val closesAt: String,
     val stories: Int,
-    val photoSeed: String? = null
+    val photoUrl: String? = null,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val placeId: String = "",
+    val isOpenNow: Boolean? = null,
+    val openingHours: List<String> = emptyList(),
+    val liveMovementAvailable: Boolean = false
 )
 
 private data class Friend(
     val id: Int,
     val name: String,
-    val placeId: Int?
+    val placeId: Int?,
+    val deviceId: String? = null
 )
 
 private data class EventPhoto(
@@ -193,24 +210,21 @@ private data class PinNode(
     val y: Float
 )
 
+@Composable
+private fun rememberNiteflowImageLoader(): ImageLoader {
+    val context = LocalContext.current
+    return remember {
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory()) }
+            .build()
+    }
+}
+
 private val currentUserId = 0
 private val currentUserName = "Voce"
 private val currentUserBio = "Explorando a cidade"
 
-private val places = listOf(
-    Place(1, "Bar do Ze", "Bar", 2840, 4.6, "180 m", 88, "02:00", 12, "bar-do-ze-01"),
-    Place(2, "Choperia Nordestina", "Choperia", 1120, 4.4, "320 m", 76, "01:00", 7, "choperia-nordestina-02"),
-    Place(3, "Point da Esquina", "Boteco", 480, 4.2, "90 m", 52, "00:30", 3, "point-esquina-03"),
-    Place(4, "Recanto do Peixe", "Restaurante", 96, 4.7, "410 m", 24, "23:00", 0, "recanto-peixe-04"),
-    Place(5, "Quintal do Forro", "Casa de show", 3260, 4.8, "560 m", 95, "03:00", 15, "quintal-forro-05"),
-    Place(6, "Feira Central", "Feira", 60, 4.0, "250 m", 45, "22:00", 0, null),
-    Place(7, "Espetinho do Nem", "Espetaria", 210, 4.3, "140 m", 18, "23:30", 2, "espetinho-nem-07"),
-    Place(8, "Emporio do Chef", "Restaurante", 640, 4.5, "610 m", 33, "23:30", 1, "emporio-chef-08"),
-    Place(9, "Sorveteria Polar", "Sorveteria", 310, 4.6, "700 m", 40, "22:30", 0, "sorveteria-polar-09"),
-    Place(10, "Adega do Vinho", "Adega", 150, 4.4, "800 m", 22, "22:00", 0, "adega-vinho-10"),
-    Place(11, "Pastelaria Boa Vista", "Pastelaria", 90, 4.1, "900 m", 15, "21:00", 0, "pastelaria-boavista-11"),
-    Place(12, "Cafe Aurora", "Cafe", 520, 4.7, "1.1 km", 28, "20:00", 0, "cafe-aurora-12")
-)
+// Os dados de places agora sao carregados do Supabase via SupabaseClient.fetchPlaces()
 
 private val friends = listOf(
     Friend(101, "Marina Alves", 1),
@@ -251,11 +265,14 @@ private fun seedNotifications(): List<NotificationItem> = listOf(
 
 @Composable
 private fun NearbyPlacesCloneApp() {
+    val context = LocalContext.current
+    LocationClient.init(context)
     var screen by remember { mutableStateOf(RootScreen.Home) }
+    // O mapa é a tela inicial; a lista continua disponível pelo seletor inferior.
     var homeMode by remember { mutableStateOf(MapListMode.Map) }
     var eventMode by remember { mutableStateOf(MapListMode.Map) }
     var selectedPlaceId by remember { mutableStateOf<Int?>(null) }
-    var presentPlaceId by remember { mutableStateOf<Int?>(1) }
+    var presentPlaceId by remember { mutableStateOf<Int?>(null) }
     var showNoPresenceHint by remember { mutableStateOf(false) }
     var selectedEventId by remember { mutableStateOf<Int?>(null) }
     var creatingEvent by remember { mutableStateOf(false) }
@@ -265,14 +282,107 @@ private fun NearbyPlacesCloneApp() {
     var viewingStoryIndex by remember { mutableStateOf<Int?>(null) }
     var dayIdx by remember { mutableIntStateOf(4) }
     var friendSearch by remember { mutableStateOf("") }
+    var placeSearch by remember { mutableStateOf("") }
+    var showPlaceSearch by remember { mutableStateOf(false) }
     var sentFriendRequest by remember { mutableStateOf<String?>(null) }
     var eventTitle by remember { mutableStateOf("") }
     var eventNote by remember { mutableStateOf("") }
     var chatDraft by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf<NotificationItem?>(null) }
 
+    // Localização real do usuário (null até o primeiro fix do GPS).
+    var userLocation by remember { mutableStateOf<android.location.Location?>(null) }
+    var lastAreaMappingKey by remember { mutableStateOf<String?>(null) }
+
+    // Presenças do backend: device_id -> Presence
+    var presences by remember { mutableStateOf<Map<String, PresenceSyncClient.Presence>>(emptyMap()) }
+
     val notifications = remember { mutableStateListOf<NotificationItem>().apply { addAll(seedNotifications()) } }
     val events = remember { mutableStateListOf<EventItem>().apply { addAll(seedEvents()) } }
+    val places = remember { mutableStateListOf<Place>() }
+    var isLoadingPlaces by remember { mutableStateOf(true) }
+
+    suspend fun refreshSelectedLiveMovement() {
+        val selected = selectLiveCandidates(places.toList(), userLocation)
+        if (selected.isEmpty()) return
+        val live = SupabaseClient.refreshLiveMovement(selected)
+        if (live.isEmpty()) return
+        val updated = places.map { place ->
+            live[place.placeId]?.let { status ->
+                place.copy(
+                    occupancyPct = status.percent ?: place.occupancyPct,
+                    isOpenNow = if (status.hasLiveData) true else place.isOpenNow,
+                    liveMovementAvailable = status.hasLiveData
+                )
+            } ?: place
+        }
+        places.clear()
+        places.addAll(updated)
+    }
+
+    suspend fun mapCurrentAreaAndRefresh(loc: android.location.Location) {
+        val areaKey = AreaGrid.cellFor(loc.latitude, loc.longitude).key
+        if (areaKey == lastAreaMappingKey) return
+        lastAreaMappingKey = areaKey
+        try {
+            PlaceAreaMapper.ensureAreaMapped(loc)
+            val refreshed = SupabaseClient.fetchPlaces()
+            places.clear()
+            places.addAll(refreshed)
+            recalcDistances(places, loc)
+        } catch (_: Exception) {
+            // Uma falha não apaga os lugares já carregados do Supabase.
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            val fetched = SupabaseClient.fetchPlaces()
+            places.clear()
+            places.addAll(fetched)
+            // A presença agora é detectada por proximidade real (PresenceDetector),
+            // não mais fixada no primeiro lugar da lista.
+            userLocation?.let { loc -> recalcDistances(places, loc) }
+        } catch (_: Exception) {
+            // Mantem a lista vazia em caso de erro
+        }
+        isLoadingPlaces = false
+    }
+
+    // Fluxo contínuo de localização: recalcula distância dos lugares e detecta
+    // presença a cada update. O LocationForegroundService mantém a coleta viva
+    // mesmo com o app em segundo plano. Aqui só observamos o StateFlow.
+    LaunchedEffect(Unit) {
+        // Single-shot inicial para fix rápido (antes do service ligar).
+        LocationClient.getCurrentLocation(context)?.let { loc ->
+            userLocation = loc
+            recalcDistances(places, loc)
+            presentPlaceId = PresenceDetector.detectPresentPlace(loc, places.toList())
+            mapCurrentAreaAndRefresh(loc)
+            refreshSelectedLiveMovement()
+        }
+        // Inicia o foreground service — ele registra o callback do GPS e emite
+        // para LocationClient.locationState.
+        LocationController.startForegroundTracking(context)
+
+        // Observa o StateFlow alimentado pelo service.
+        LocationClient.locationState.collect { loc ->
+            if (loc != null) {
+                userLocation = loc
+                recalcDistances(places, loc)
+                presentPlaceId = PresenceDetector.detectPresentPlace(loc, places.toList())
+                mapCurrentAreaAndRefresh(loc)
+                refreshSelectedLiveMovement()
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(60 * 60 * 1000L)
+            refreshSelectedLiveMovement()
+        }
+    }
     val friendChats = remember {
         mutableStateMapOf(
             101 to mutableStateListOf(ChatMessage(1, false, "Marina Alves", "Bora sair esse fim de semana?", "ontem"))
@@ -294,7 +404,15 @@ private fun NearbyPlacesCloneApp() {
     val selectedEvent = events.firstOrNull { it.id == selectedEventId }
     val unreadCount = notifications.count { !it.read }
     val storyPlaces = places.filter { it.stories > 0 }.sortedByDescending { it.stories }
-    val bubbleNodes = remember { layoutBubbles(places) }
+    // O mapa não exibe mais o catálogo inteiro: ele usa os dois rankings
+    // calculados a partir da posição atual do usuário (5 km e 5–10 km).
+    // Assim as bolhas representam exatamente os lugares destacados na tela.
+    val rankedBubblePlaces = remember(places.toList(), userLocation) {
+        userLocation?.let { location ->
+            nearbyPlaceSections(places.filter { isNightlifePlace(it) && it.isOpenNow == true }, location).flatMap { it.places }
+        }.orEmpty()
+    }
+    val bubbleNodes = remember(rankedBubblePlaces) { layoutBubbles(rankedBubblePlaces) }
     val pinNodes = remember(events.toList()) { layoutPins(events.toList()) }
     val friendChatMessages = activeFriendChatId?.let { friendChats[it]?.toList().orEmpty() }.orEmpty()
     val anonChatKey = activeAnonChat?.let { "${it.first}:${it.second}" }
@@ -319,6 +437,28 @@ private fun NearbyPlacesCloneApp() {
         if (toast != null) {
             kotlinx.coroutines.delay(4500)
             toast = null
+        }
+    }
+
+    // Sincroniza minha presença no Supabase sempre que o lugar detectado muda.
+    LaunchedEffect(presentPlaceId) {
+        val loc = userLocation ?: return@LaunchedEffect
+        val presentPlace = places.firstOrNull { it.id == presentPlaceId }
+        PresenceSyncClient.upsertMyPresence(
+            deviceId = DeviceId.get(context),
+            place = presentPlace,
+            lat = loc.latitude,
+            lng = loc.longitude
+        )
+    }
+
+    // Busca presenças do backend periodicamente (para a aba Amigos).
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000L)
+            try {
+                presences = PresenceSyncClient.fetchAllPresences()
+            } catch (_: Exception) { }
         }
     }
 
@@ -398,7 +538,15 @@ private fun NearbyPlacesCloneApp() {
                         bubbleNodes = bubbleNodes,
                         showNoPresenceHint = showNoPresenceHint,
                         unreadCount = unreadCount,
+                        userLocation = userLocation,
+                        placeSearch = placeSearch,
+                        showPlaceSearch = showPlaceSearch,
                         onToggleNotifications = { showNotifications = true },
+                        onOpenPlaceSearch = {
+                            homeMode = MapListMode.List
+                            showPlaceSearch = true
+                        },
+                        onPlaceSearchChange = { placeSearch = it },
                         onSelectPlace = { selectedPlaceId = it },
                         onAddStory = { addStoryRequest() }
                     )
@@ -426,8 +574,10 @@ private fun NearbyPlacesCloneApp() {
                     )
 
                     RootScreen.Friends -> FriendsScreenClone(
+                        places = places,
                         query = friendSearch,
                         sentTo = sentFriendRequest,
+                        presences = presences,
                         onQueryChange = { friendSearch = it },
                         onSendRequest = {
                             if (friendSearch.isNotBlank()) {
@@ -471,9 +621,13 @@ private fun NearbyPlacesCloneApp() {
 
                 if (activeFriendChatId != null) {
                     val friend = friends.first { it.id == activeFriendChatId }
+                    val chatPlace = places.firstOrNull { it.id == friend.placeId }
+                    val chatPeopleCount = chatPlace?.let { p ->
+                        presences.values.count { it.placeId == p.placeId }
+                    } ?: 0
                     ChatOverlayClone(
                         title = friend.name,
-                        subtitle = friendStatus(friend),
+                        subtitle = friendStatus(places, friend, presences, chatPeopleCount),
                         messages = friendChatMessages,
                         draft = chatDraft,
                         onDraftChange = { chatDraft = it },
@@ -544,66 +698,40 @@ private fun NearbyPlacesCloneApp() {
     }
 }
 
+/**
+ * Chip de status do GPS ao lado do título "Perto de voce". Reflete o estado
+ * real da localização:
+ *  - ativa (accuracy <= 50m): PresenceBlue
+ *  - baixa precisão (accuracy > 50m): LiveMedium
+ *  - indisponível (sem fix): LiveHigh
+ */
 @Composable
-private fun StatusAndPresenceBar(presentPlaceId: Int?, onPlaceChange: (Int?) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+private fun LocationStatusChip(userLocation: android.location.Location?) {
+    val (dotColor, label) = when {
+        userLocation == null -> LiveHigh to "GPS indisponível"
+        userLocation.hasAccuracy() && userLocation.accuracy > 50f -> LiveMedium to "Baixa precisão"
+        else -> PresenceBlue to "Localização ativa"
+    }
+    Surface(
+        color = Color(0xFF1F2630),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
     ) {
-        Text(
-            text = "\uD83E\uDDEA Prototipo - simular onde o usuario esta",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFF6B7280),
-            modifier = Modifier.padding(end = 8.dp)
-        )
-        Surface(
-            color = Color.White,
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.width(140.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                places.forEach { place ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPlaceChange(place.id) }
-                            .padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = place.name,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (presentPlaceId == place.id) NiteflowAccent else Color(0xFF111318),
-                            fontWeight = if (presentPlaceId == place.id) FontWeight.Bold else FontWeight.Normal
-                        )
-                        if (presentPlaceId == place.id) {
-                            Spacer(modifier = Modifier.weight(1f))
-                            Text("✓", color = NiteflowAccent, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlaceChange(null) }
-                        .padding(vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Fora de qualquer lugar",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (presentPlaceId == null) NiteflowAccent else Color(0xFF111318),
-                        fontWeight = if (presentPlaceId == null) FontWeight.Bold else FontWeight.Normal
-                    )
-                    if (presentPlaceId == null) {
-                        Spacer(modifier = Modifier.weight(1f))
-                        Text("✓", color = NiteflowAccent, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = NiteflowTextMuted
+            )
         }
     }
 }
@@ -619,10 +747,21 @@ private fun HomeScreen(
     bubbleNodes: List<BubbleNode>,
     showNoPresenceHint: Boolean,
     unreadCount: Int,
+    userLocation: android.location.Location?,
+    placeSearch: String,
+    showPlaceSearch: Boolean,
     onToggleNotifications: () -> Unit,
+    onOpenPlaceSearch: () -> Unit,
+    onPlaceSearchChange: (String) -> Unit,
     onSelectPlace: (Int) -> Unit,
     onAddStory: () -> Unit
 ) {
+    val nightlifePlaces = places.filter(::isNightlifePlace)
+    val nearbySections = nearbyPlaceSections(nightlifePlaces.filter { it.isOpenNow == true }, userLocation)
+    val listedPlaces = nightlifePlaces.filter { place ->
+        placeSearch.isBlank() || place.name.contains(placeSearch.trim(), ignoreCase = true)
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -634,6 +773,7 @@ private fun HomeScreen(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Default.LocationOn, contentDescription = null, tint = NiteflowAccent, modifier = Modifier.size(15.dp))
                 Text("Perto de voce", style = MaterialTheme.typography.titleMedium, color = Color(0xFFF2F1ED))
+                LocationStatusChip(userLocation = userLocation)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoundIconButton(
@@ -644,7 +784,7 @@ private fun HomeScreen(
                 )
                 RoundIconButton(
                     icon = { Icon(Icons.Default.Search, contentDescription = "Buscar", tint = NiteflowTextMuted, modifier = Modifier.size(15.dp)) },
-                    onClick = {}
+                    onClick = onOpenPlaceSearch
                 )
             }
         }
@@ -661,7 +801,8 @@ private fun HomeScreen(
                     title = place.name.substringBefore(" "),
                     active = true,
                     onClick = { onSelectPlace(place.id) },
-                    hue = occupancyColor(place.occupancyPct)
+                    hue = occupancyColor(place.occupancyPct),
+                    photoUrl = place.photoUrl
                 )
             }
         }
@@ -691,7 +832,11 @@ private fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Bolha maior = mais avaliacoes . % = movimento agora . posicao e ilustrativa",
+                text = if (homeMode == MapListMode.Map) {
+                    "No mapa: apenas lugares abertos. Bolha maior = mais avaliações."
+                } else {
+                    "Bares e casas noturnas disponíveis. Use a busca pelo nome."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF5B6472),
                 modifier = Modifier.weight(1f)
@@ -727,24 +872,235 @@ private fun HomeScreen(
                 )
         ) {
             if (homeMode == MapListMode.Map) {
-                BubbleMap(
-                    nodes = bubbleNodes,
-                    presentPlaceId = presentPlaceId,
-                    selectedPlaceId = selectedPlaceId,
-                    onSelectPlace = onSelectPlace
-                )
+                if (userLocation == null) {
+                    Text(
+                        text = "Aguardando sua localização para mostrar os melhores lugares no mapa.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NiteflowTextMuted,
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
+                        textAlign = TextAlign.Center
+                    )
+                } else {
+                    BubbleMap(
+                        nodes = bubbleNodes,
+                        presentPlaceId = presentPlaceId,
+                        selectedPlaceId = selectedPlaceId,
+                        onSelectPlace = onSelectPlace
+                    )
+                    RankedBubbleLegend(
+                        upToFiveKm = nearbySections.firstOrNull()?.places?.size ?: 0,
+                        fromFiveToTenKm = nearbySections.getOrNull(1)?.places?.size ?: 0,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                    )
+                }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-                    items(places.sortedByDescending { it.reviews }) { place ->
-                        PlaceRowItem(
-                            place = place,
-                            present = place.id == presentPlaceId,
-                            onClick = { onSelectPlace(place.id) }
-                        )
+                    if (homeMode == MapListMode.List) {
+                        if (showPlaceSearch) {
+                            item {
+                                InputBox(
+                                    value = placeSearch,
+                                    placeholder = "Buscar lugar por nome",
+                                    onValueChange = onPlaceSearchChange,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (listedPlaces.isEmpty()) {
+                            item {
+                                Text(
+                                    text = if (placeSearch.isBlank()) "Nenhum lugar disponível no momento."
+                                    else "Nenhum lugar encontrado com esse nome.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = NiteflowTextMuted,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
+                                )
+                            }
+                        } else {
+                            items(listedPlaces) { place ->
+                                PlaceRowItem(
+                                    place = place,
+                                    present = place.id == presentPlaceId,
+                                    onClick = { onSelectPlace(place.id) }
+                                )
+                            }
+                        }
+                    } else if (userLocation == null) {
+                        item {
+                            Text(
+                                text = "Aguardando sua localização para montar os rankings.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NiteflowTextMuted,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
+                            )
+                        }
+                    } else {
+                        nearbySections.forEach { section ->
+                            item {
+                                NearbySectionHeader(
+                                    title = section.title,
+                                    subtitle = section.subtitle
+                                )
+                            }
+                            items(section.places) { place ->
+                                PlaceRowItem(
+                                    place = place,
+                                    present = place.id == presentPlaceId,
+                                    onClick = { onSelectPlace(place.id) }
+                                )
+                            }
+                            if (section.places.isEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Nenhum lugar encontrado neste raio.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NiteflowTextMuted,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
             TogglePill(mode = homeMode, onModeChange = onModeChange, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
+        }
+    }
+}
+
+private data class NearbyPlaceSection(
+    val title: String,
+    val subtitle: String,
+    val places: List<Place>
+)
+
+private fun isNightlifePlace(place: Place): Boolean {
+    val category = place.category.lowercase()
+    return category == "bar" ||
+        category == "balada" ||
+        category.contains("casa noturna") ||
+        category.contains("night club") ||
+        category.contains("nightclub") ||
+        (category.contains("bar") && !category.contains("barber"))
+}
+
+/**
+ * Monta os rankings usando a localização atual do usuário.
+ * O segundo grupo começa depois de 5 km para que um lugar não apareça duas vezes.
+ */
+private fun nearbyPlaceSections(
+    places: List<Place>,
+    userLocation: android.location.Location?
+): List<NearbyPlaceSection> {
+    if (userLocation == null) return emptyList()
+
+    fun distanceMeters(place: Place): Double = DistanceUtils.haversineMeters(
+        userLocation.latitude,
+        userLocation.longitude,
+        place.latitude,
+        place.longitude
+    )
+
+    fun rank(candidates: List<Place>): List<Place> = candidates
+        .sortedWith(
+            compareByDescending<Place> { it.reviews }
+                .thenByDescending { it.rating }
+                .thenBy { distanceMeters(it) }
+        )
+        .take(5)
+
+    val withinFiveKm = places.filter { distanceMeters(it) <= 5_000.0 }
+    val fromFiveToTenKm = places.filter {
+        val distance = distanceMeters(it)
+        distance > 5_000.0 && distance <= 10_000.0
+    }
+
+    return listOf(
+        NearbyPlaceSection(
+            title = "Melhores lugares até 5 km",
+            subtitle = "Top 5 por quantidade de avaliações",
+            places = rank(withinFiveKm)
+        ),
+        NearbyPlaceSection(
+            title = "Melhores lugares de 5 a 10 km",
+            subtitle = "Top 5 por quantidade de avaliações",
+            places = rank(fromFiveToTenKm)
+        )
+    )
+}
+
+private fun selectLiveCandidates(
+    places: List<Place>,
+    location: android.location.Location?
+): List<Place> {
+    if (location == null) return emptyList()
+    val openNightlife = places.filter { isNightlifePlace(it) && it.isOpenNow == true }
+    val within5 = openNightlife.filter {
+        DistanceUtils.haversineMeters(location.latitude, location.longitude, it.latitude, it.longitude) <= 5000.0
+    }.sortedWith(compareByDescending<Place> { it.reviews }.thenByDescending { it.rating })
+    val from5to10 = openNightlife.filter {
+        val distance = DistanceUtils.haversineMeters(location.latitude, location.longitude, it.latitude, it.longitude)
+        distance > 5000.0 && distance <= 10000.0
+    }.sortedWith(compareByDescending<Place> { it.reviews }.thenByDescending { it.rating })
+    return (from5to10.take(2) + within5.take(1)).distinctBy { it.placeId }.take(3)
+}
+
+@Composable
+private fun NearbySectionHeader(title: String, subtitle: String) {
+    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = Color(0xFFF2F1ED),
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = NiteflowTextMuted,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+    }
+}
+
+/** Identifica, no mapa de bolhas, os dois rankings baseados no GPS. */
+@Composable
+private fun RankedBubbleLegend(
+    upToFiveKm: Int,
+    fromFiveToTenKm: Int,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            color = Color(0xD91F2630),
+            shape = RoundedCornerShape(999.dp)
+        ) {
+            Text(
+                text = "Até 5 km · $upToFiveKm abertos",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFF2F1ED),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+        Surface(
+            color = Color(0xD91F2630),
+            shape = RoundedCornerShape(999.dp)
+        ) {
+            Text(
+                text = "De 5 a 10 km · $fromFiveToTenKm abertos",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = NiteflowTextMuted,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
         }
     }
 }
@@ -756,6 +1112,7 @@ private fun BubbleMap(
     selectedPlaceId: Int?,
     onSelectPlace: (Int) -> Unit
 ) {
+    val imageLoader = rememberNiteflowImageLoader()
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val width = maxWidth
         val height = maxHeight
@@ -767,12 +1124,13 @@ private fun BubbleMap(
             val top = (height.value * node.y / 400f).dp
             val bubbleSize = (width.value * node.diameter / 328f).dp
             val levelColor = occupancyColor(node.place.occupancyPct)
+            val ringColor = openingStatusColor(node.place.isOpenNow)
             val isPresent = node.place.id == presentPlaceId
             val isSelected = node.place.id == selectedPlaceId
             val strokeW = with(LocalDensity.current) { 2.5.dp.toPx() }
             val showName = node.diameter > 100f
             val showRatingChip = node.diameter > 90f
-            val photoUrl = node.place.photoSeed?.let { "https://picsum.photos/seed/$it/200/200" }
+            val photoUrl = node.place.photoUrl
 
             Box(
                 modifier = Modifier
@@ -794,7 +1152,7 @@ private fun BubbleMap(
                     )
                     // Progress arc
                     drawArc(
-                        color = levelColor,
+                        color = ringColor,
                         startAngle = -90f,
                         sweepAngle = (node.place.occupancyPct / 100f) * 360f,
                         useCenter = false,
@@ -806,6 +1164,7 @@ private fun BubbleMap(
                 if (photoUrl != null) {
                     AsyncImage(
                         model = photoUrl,
+                        imageLoader = imageLoader,
                         contentDescription = node.place.name,
                         modifier = Modifier
                             .fillMaxSize()
@@ -819,13 +1178,7 @@ private fun BubbleMap(
                             .fillMaxSize()
                             .padding(4.dp)
                             .clip(CircleShape)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color(0xD1000000), Color(0xD1000000)),
-                                    startY = 0f,
-                                    endY = Float.POSITIVE_INFINITY
-                                )
-                            )
+                            .background(Color.Transparent)
                     )
                 } else {
                     Box(
@@ -1262,8 +1615,10 @@ private fun CreateEventScreen(
 
 @Composable
 private fun FriendsScreenClone(
+    places: List<Place>,
     query: String,
     sentTo: String?,
+    presences: Map<String, PresenceSyncClient.Presence>,
     onQueryChange: (String) -> Unit,
     onSendRequest: () -> Unit,
     onOpenChat: (Int) -> Unit,
@@ -1287,7 +1642,7 @@ private fun FriendsScreenClone(
         }
         LazyColumn(modifier = Modifier.padding(top = 14.dp)) {
             items(friends) { friend ->
-                FriendRow(friend = friend, onOpenChat = { onOpenChat(friend.id) })
+                FriendRow(places = places, friend = friend, presences = presences, onOpenChat = { onOpenChat(friend.id) })
             }
         }
         Text(
@@ -1363,6 +1718,7 @@ private fun PlaceDetailsOverlay(
     onClose: () -> Unit,
     onOpenAnonChat: (String) -> Unit
 ) {
+    val imageLoader = rememberNiteflowImageLoader()
     Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable { onClose() }) {
         Column(
             modifier = Modifier
@@ -1375,7 +1731,7 @@ private fun PlaceDetailsOverlay(
                 .clickable(enabled = false) {}
         ) {
             Box(modifier = Modifier.align(Alignment.CenterHorizontally).width(36.dp).height(4.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xFF3A414D)))
-            val photoUrl = place.photoSeed?.let { "https://picsum.photos/seed/$it/400/200" }
+            val photoUrl = place.photoUrl
             Box(
                 modifier = Modifier
                     .padding(top = 10.dp)
@@ -1386,6 +1742,7 @@ private fun PlaceDetailsOverlay(
                 if (photoUrl != null) {
                     AsyncImage(
                         model = photoUrl,
+                        imageLoader = imageLoader,
                         contentDescription = place.name,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -1397,13 +1754,7 @@ private fun PlaceDetailsOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color(0xBF000000)),
-                                startY = 0f,
-                                endY = Float.POSITIVE_INFINITY
-                            )
-                        )
+                        .background(Color.Transparent)
                 )
                 Surface(color = Color(0xA60D1117), shape = RoundedCornerShape(999.dp), modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                     Row(
@@ -1423,11 +1774,12 @@ private fun PlaceDetailsOverlay(
             Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                 Column {
                     Text(place.name, style = MaterialTheme.typography.titleLarge, color = Color(0xFFF2F1ED))
-                    Text("${place.category} . ${place.distance} . Fecha as ${place.closesAt}", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextMuted, modifier = Modifier.padding(top = 2.dp))
+                    Text("${place.category} . ${place.distance} . ${place.closesAt}", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextMuted, modifier = Modifier.padding(top = 2.dp))
                 }
                 Text("X", color = NiteflowTextMuted, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clickable { onClose() })
             }
             Text("${formatReviews(place.reviews)} avaliacoes . ${occupancyLabel(place.occupancyPct)}", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextMuted, modifier = Modifier.padding(top = 12.dp))
+            OpeningHoursSection(place)
             PopularTimesSection(place = place, dayIdx = dayIdx, onDayChange = onDayChange)
             Text(
                 text = if (place.stories > 0) "${place.stories} stories agora neste lugar" else "Nenhum story ainda - seja o primeiro a mostrar como esta aqui",
@@ -1505,6 +1857,34 @@ private fun PlaceDetailsOverlay(
                 Surface(color = Color(0xFF1F2630), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text("Disponivel so quando voce estiver aqui", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF5B6472), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpeningHoursSection(place: Place) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Funcionamento", style = MaterialTheme.typography.titleSmall, color = Color(0xFFF2F1ED), fontWeight = FontWeight.Bold)
+            val (label, color) = when (place.isOpenNow) {
+                true -> "Aberto agora" to LiveLow
+                false -> "Fechado agora" to LiveHigh
+                null -> "Horário indisponível" to NiteflowTextMuted
+            }
+            Surface(color = color.copy(alpha = 0.16f), shape = RoundedCornerShape(999.dp)) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+        }
+        if (place.openingHours.isEmpty()) {
+            Text("Horários não informados pelo local.", style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, modifier = Modifier.padding(top = 6.dp))
+        } else {
+            place.openingHours.forEach { hours ->
+                Text(hours, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }
@@ -1736,7 +2116,8 @@ private fun ToggleButton(label: String, selected: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-private fun StoryAvatar(title: String, active: Boolean, onClick: () -> Unit, hue: Color?) {
+private fun StoryAvatar(title: String, active: Boolean, onClick: () -> Unit, hue: Color?, photoUrl: String? = null) {
+    val imageLoader = rememberNiteflowImageLoader()
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(56.dp).clickable { onClick() }) {
         Box(
             modifier = Modifier
@@ -1749,7 +2130,17 @@ private fun StoryAvatar(title: String, active: Boolean, onClick: () -> Unit, hue
                 .border(2.dp, if (active) (hue ?: NiteflowAccent) else Color(0xFF3A414D), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text(if (title == "Seu story") "+" else title.take(1), color = if (active) Color(0xFFF2F1ED) else Color(0xFF5B6472), style = MaterialTheme.typography.titleMedium)
+            if (photoUrl != null) {
+                AsyncImage(
+                    model = photoUrl,
+                    imageLoader = imageLoader,
+                    contentDescription = title,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Text(if (title == "Seu story") "+" else title.take(1), color = if (active) Color(0xFFF2F1ED) else Color(0xFF5B6472), style = MaterialTheme.typography.titleMedium)
+            }
         }
         Text(title, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -1801,7 +2192,8 @@ private fun FilterChip(
 @Composable
 private fun PlaceRowItem(place: Place, present: Boolean, onClick: () -> Unit) {
     val level = occupancyColor(place.occupancyPct)
-    val photoUrl = place.photoSeed?.let { "https://picsum.photos/seed/$it/100/100" }
+    val photoUrl = place.photoUrl
+    val imageLoader = rememberNiteflowImageLoader()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1812,7 +2204,7 @@ private fun PlaceRowItem(place: Place, present: Boolean, onClick: () -> Unit) {
     ) {
         Box(modifier = Modifier.size(38.dp).clip(CircleShape)) {
             if (photoUrl != null) {
-                AsyncImage(model = photoUrl, contentDescription = place.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                AsyncImage(model = photoUrl, imageLoader = imageLoader, contentDescription = place.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
                 Box(modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF2A3340), Color(0xFF161B22)))), contentAlignment = Alignment.Center) {
                     Text(place.category.take(1), color = TabInactive, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
@@ -1858,7 +2250,12 @@ private fun EventListItem(event: EventItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun FriendRow(friend: Friend, onOpenChat: () -> Unit) {
+private fun FriendRow(places: List<Place>, friend: Friend, presences: Map<String, PresenceSyncClient.Presence>, onOpenChat: () -> Unit) {
+    val place = places.firstOrNull { it.id == friend.placeId }
+    // Conta quantos dispositivos estão no mesmo lugar que este amigo (pelo Supabase).
+    val peopleCount = place?.let { p ->
+        presences.values.count { it.placeId == p.placeId }
+    } ?: 0
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.size(38.dp).clip(CircleShape).background(colorFromName(friend.name)), contentAlignment = Alignment.Center) {
             Text(friend.name.take(1), style = MaterialTheme.typography.labelLarge, color = Color(0xFFF2F1ED))
@@ -1866,7 +2263,11 @@ private fun FriendRow(friend: Friend, onOpenChat: () -> Unit) {
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(friend.name, style = MaterialTheme.typography.labelLarge, color = Color(0xFFF2F1ED))
-            Text(friendStatus(friend), style = MaterialTheme.typography.bodySmall, color = if (friend.placeId != null) Color(0xFF4C8DFF) else Color(0xFF5B6472))
+            Text(
+                friendStatus(places, friend, presences, peopleCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (friend.placeId != null) Color(0xFF4C8DFF) else Color(0xFF5B6472)
+            )
         }
         ActionChip(label = "Conversar", filled = true, onClick = onOpenChat)
     }
@@ -1972,9 +2373,24 @@ private fun PresenceDot(modifier: Modifier = Modifier) {
     }
 }
 
-private fun friendStatus(friend: Friend): String {
+private fun friendStatus(
+    places: List<Place>,
+    friend: Friend,
+    presences: Map<String, PresenceSyncClient.Presence>,
+    peopleCount: Int
+): String {
     val place = places.firstOrNull { it.id == friend.placeId }
-    return if (place == null) "Offline" else "Esta em ${place.name} agora"
+    return when {
+        friend.deviceId != null && presences.containsKey(friend.deviceId) -> {
+            val pres = presences[friend.deviceId]!!
+            val detectedPlace = places.firstOrNull { it.placeId == pres.placeId }
+            if (detectedPlace != null) "Online em ${detectedPlace.name}"
+            else "Online (fora de um lugar)"
+        }
+        place == null -> "Offline"
+        peopleCount > 0 -> "Esta em ${place.name} agora • ${peopleCount} ${if (peopleCount == 1) "pessoa" else "pessoas"} la"
+        else -> "Esta em ${place.name} agora"
+    }
 }
 
 private fun formatReviews(n: Int): String = if (n >= 1000) "${String.format("%.1f", n / 1000f).replace('.', ',')} mil" else n.toString()
@@ -1984,6 +2400,12 @@ private fun occupancyColor(pct: Int): Color = when {
     pct >= 70 -> LiveHigh
     pct >= 40 -> LiveMedium
     else -> LiveLow
+}
+
+private fun openingStatusColor(isOpenNow: Boolean?): Color = when (isOpenNow) {
+    true -> LiveLow
+    false -> LiveHigh
+    null -> Color(0xFF737B89)
 }
 
 private fun occupancyLabel(pct: Int): String = when {
@@ -2026,9 +2448,54 @@ private fun parseDistance(distance: String): Float {
     return if (distance.contains("km")) value * 1000f else value
 }
 
-private fun bubbleDiameter(reviews: Int): Float {
-    val size = 52f + (ln((reviews + 1).toDouble()) / ln(10.0) - 1.0) * 30f
-    return min(128f, max(52f, size.toFloat()))
+/**
+ * Recalcula a distância de cada lugar a partir da posição real do usuário,
+ * substituindo a string vazia deixada pelo [SupabaseClient] por uma distância
+ * real formatada em PT-BR. Ordena por proximidade ao final.
+ */
+private fun recalcDistances(
+    places: androidx.compose.runtime.snapshots.SnapshotStateList<Place>,
+    userLocation: android.location.Location
+) {
+    if (places.isEmpty()) return
+    val updated = places.map { place ->
+        val meters = DistanceUtils.haversineMeters(
+            userLocation.latitude, userLocation.longitude,
+            place.latitude, place.longitude
+        )
+        place.copy(distance = DistanceUtils.formatDistance(meters))
+    }.sortedBy {
+        DistanceUtils.haversineMeters(
+            userLocation.latitude, userLocation.longitude,
+            it.latitude, it.longitude
+        )
+    }
+    places.clear()
+    places.addAll(updated)
+}
+
+/**
+ * Score de relevância [0..1] de um lugar para o bubble map, combinando
+ * proximidade (peso 0.65) e popularidade por reviews (peso 0.35).
+ * Quando a distância ainda não foi calculada (sem localização do usuário),
+ * cai para a popularidade apenas, mantendo o comportamento antigo.
+ */
+private fun bubbleScore(place: Place): Float {
+    val popularityNorm = min(1f, (ln((place.reviews + 1).toDouble()) / ln(10.0)).toFloat() / 3f)
+    val distMeters = parseDistance(place.distance)
+    return if (distMeters > 0f) {
+        // 1/(1+km): 1.0 a 0m, 0.5 a 1km, decaindo suavemente com a distância.
+        val closenessNorm = 1f / (1f + distMeters / 1000f)
+        0.65f * closenessNorm + 0.35f * popularityNorm
+    } else {
+        popularityNorm
+    }
+}
+
+private fun bubbleDiameter(place: Place): Float {
+    val score = bubbleScore(place)
+    val size = 52f + score * 76f
+    return min(128f, max(52f, size))
 }
 
 private fun layoutBubbles(items: List<Place>): List<BubbleNode> {
@@ -2037,10 +2504,13 @@ private fun layoutBubbles(items: List<Place>): List<BubbleNode> {
     val cx = width / 2f
     val cy = height / 2f
     data class MutableNode(val place: Place, var x: Float, var y: Float, val r: Float, val d: Float)
-    val nodes = items.mapIndexed { index, place ->
-        val angle = (index / items.size.toFloat()) * (2f * PI.toFloat()) + sin(index * 12.9f) * 0.3f
+    // Ordena por relevância: lugares mais relevantes (maiores bolhas)
+    // recebem os primeiros índices e ficam mais perto do centro do anel.
+    val sorted = items.sortedByDescending { bubbleScore(it) }
+    val nodes = sorted.mapIndexed { index, place ->
+        val angle = (index / sorted.size.toFloat()) * (2f * PI.toFloat()) + sin(index * 12.9f) * 0.3f
         val radius = 70f + ((index * 37) % (min(width, height) / 2f - 90f))
-        val d = bubbleDiameter(place.reviews)
+        val d = bubbleDiameter(place)
         MutableNode(place, cx + cos(angle) * radius, cy + sin(angle) * radius, d / 2f, d)
     }
     repeat(260) {
