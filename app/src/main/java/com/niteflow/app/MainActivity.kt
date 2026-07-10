@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -60,6 +62,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +109,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -130,7 +136,8 @@ private enum class RootScreen(val label: String) {
     Home("Perto"),
     Events("Eventos"),
     Friends("Amigos"),
-    Profile("Perfil")
+    Profile("Perfil"),
+    Developer("Dev")
 }
 
 private enum class MapListMode { Map, List }
@@ -266,6 +273,7 @@ private fun seedNotifications(): List<NotificationItem> = listOf(
 @Composable
 private fun NearbyPlacesCloneApp() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     LocationClient.init(context)
     var screen by remember { mutableStateOf(RootScreen.Home) }
     // O mapa é a tela inicial; a lista continua disponível pelo seletor inferior.
@@ -296,6 +304,11 @@ private fun NearbyPlacesCloneApp() {
 
     // Presenças do backend: device_id -> Presence
     var presences by remember { mutableStateOf<Map<String, PresenceSyncClient.Presence>>(emptyMap()) }
+
+    // Stats da tela de Desenvolvedor
+    var areaStats by remember { mutableStateOf<List<SupabaseClient.AreaStat>>(emptyList()) }
+    var liveMovementStats by remember { mutableStateOf<SupabaseClient.LiveMovementStats?>(null) }
+    var isLoadingStats by remember { mutableStateOf(false) }
 
     val notifications = remember { mutableStateListOf<NotificationItem>().apply { addAll(seedNotifications()) } }
     val events = remember { mutableStateListOf<EventItem>().apply { addAll(seedEvents()) } }
@@ -462,6 +475,21 @@ private fun NearbyPlacesCloneApp() {
         }
     }
 
+    // Carrega estatísticas quando entra na tela de Desenvolvedor.
+    suspend fun refreshDevStats() {
+        isLoadingStats = true
+        try {
+            areaStats = SupabaseClient.fetchAreaStats()
+            liveMovementStats = SupabaseClient.fetchLiveMovementStats()
+        } catch (_: Exception) { }
+        isLoadingStats = false
+    }
+
+    // Primeiro carregamento ao abrir a aba Dev
+    LaunchedEffect(screen) {
+        if (screen == RootScreen.Developer) refreshDevStats()
+    }
+
     fun createEvent() {
         if (eventTitle.isBlank()) return
         val nextId = (events.maxOfOrNull { it.id } ?: 0) + 1
@@ -589,7 +617,26 @@ private fun NearbyPlacesCloneApp() {
                         friends = friends
                     )
 
-                    RootScreen.Profile -> ProfileScreenClone(events = events.toList())
+                    RootScreen.Profile -> ProfileScreenClone(
+                        events = events.toList(),
+                        onNavigateTo = { screen = it }
+                    )
+
+                    RootScreen.Developer -> DeveloperScreen(
+                        areaStats = areaStats,
+                        liveMovementStats = liveMovementStats,
+                        isLoading = isLoadingStats,
+                        onBack = { screen = RootScreen.Profile },
+                        onRefresh = { scope.launch { refreshDevStats() } },
+                        onDeleteArea = { areaKey ->
+                            scope.launch {
+                                try {
+                                    SupabaseClient.deleteAreaCascade(areaKey)
+                                    refreshDevStats()
+                                } catch (_: Exception) { }
+                            }
+                        }
+                    )
                 }
 
                 if (selectedPlace != null) {
@@ -1655,7 +1702,7 @@ private fun FriendsScreenClone(
 }
 
 @Composable
-private fun ProfileScreenClone(events: List<EventItem>) {
+private fun ProfileScreenClone(events: List<EventItem>, onNavigateTo: (RootScreen) -> Unit) {
     val myEvents = events.filter { it.creatorId == currentUserId }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -1705,6 +1752,270 @@ private fun ProfileScreenClone(events: List<EventItem>) {
                     }
                 }
             }
+
+            ActionChip(
+                label = "Painel Dev",
+                filled = false,
+                onClick = { onNavigateTo(RootScreen.Developer) },
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeveloperScreen(
+    areaStats: List<SupabaseClient.AreaStat>,
+    liveMovementStats: SupabaseClient.LiveMovementStats?,
+    isLoading: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onDeleteArea: (String) -> Unit
+) {
+    var areaToDelete by remember { mutableStateOf<SupabaseClient.AreaStat?>(null) }
+    val totalPlaces = areaStats.sumOf { it.placesCount }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NiteflowBackground)
+            .padding(horizontal = 18.dp, vertical = 6.dp)
+    ) {
+        // ── Header ──
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "<", color = NiteflowTextMuted,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.clickable { onBack() }
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Desenvolvedor", style = MaterialTheme.typography.titleLarge, color = Color(0xFFF2F1ED))
+            }
+            ActionChip(label = "Atualizar", filled = true, onClick = onRefresh)
+        }
+
+        if (isLoading) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Carregando...", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextMuted)
+            }
+            return@Column
+        }
+
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(top = 12.dp)) {
+            // ── Seção 1: Google Places API ──
+            item {
+                SectionCard(title = "Google Places API") {
+                    StatRow("Áreas mapeadas", "${areaStats.size}")
+                    StatRow("Áreas concluídas", "${areaStats.count { it.status == "mapped" }}", LiveLow)
+                    StatRow("Áreas com falha", "${areaStats.count { it.status == "failed" }}", LiveHigh)
+                    StatRow("Total de lugares", "$totalPlaces")
+                    val lastSync = areaStats.maxOfOrNull { it.mappedAt ?: "" }
+                    if (!lastSync.isNullOrEmpty()) {
+                        StatRow("Última sincronização", lastSync.substringBefore("T"))
+                    }
+                }
+            }
+
+            // ── Seção 2: Outscraper API ──
+            item {
+                SectionCard(title = "Outscraper (Live Movement)") {
+                    if (liveMovementStats == null) {
+                        Text("Nenhum dado disponível", style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted)
+                    } else {
+                        val s = liveMovementStats
+                        StatRow("Total de lugares rastreados", "${s.totalPlaces}")
+                        StatRow("Com live data", "${s.withLiveData}", PresenceBlue)
+                        StatRow("Sem live data", "${s.withoutLiveData}", LiveMedium)
+                        StatRow("Em espera (cooldown)", "${s.inCooldown}", LiveHigh)
+                        StatRow("Tentativas falhas", "${s.totalFailedAttempts}", if (s.totalFailedAttempts > 0) LiveHigh else LiveLow)
+                        if (s.recentErrors.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("Últimos erros:", style = MaterialTheme.typography.labelMedium, color = LiveHigh)
+                            s.recentErrors.forEach { err ->
+                                Text(
+                                    err.take(120),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFE8483F).copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Seção 3: Gerenciar áreas ──
+            item {
+                SectionCard(title = "Gerenciar áreas") {
+                    if (areaStats.isEmpty()) {
+                        Text(
+                            "Nenhuma área mapeada ainda.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF6B7280)
+                        )
+                    } else {
+                        Text(
+                            "${areaStats.size} área(s) — toque no ícone para deletar",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NiteflowTextMuted
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        areaStats.forEach { area ->
+                            AreaRow(
+                                area = area,
+                                onDelete = { areaToDelete = area }
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+    }
+
+    // Confirm dialog
+    areaToDelete?.let { area ->
+        AlertDialog(
+            onDismissRequest = { areaToDelete = null },
+            containerColor = NiteflowSurface,
+            title = {
+                Text("Deletar área?", style = MaterialTheme.typography.titleMedium, color = Color(0xFFF2F1ED))
+            },
+            text = {
+                Text(
+                    "Isso removerá ${area.placesCount} lugar(es) da área ${area.areaKey} " +
+                        "e todos os dados de live movement, fotos e tipos associados. " +
+                        "Esta ação não pode ser desfeita.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = NiteflowTextMuted
+                )
+            },
+            confirmButton = {
+                Surface(
+                    color = LiveHigh,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.clickable {
+                        onDeleteArea(area.areaKey)
+                        areaToDelete = null
+                    }
+                ) {
+                    Text(
+                        "Deletar",
+                        color = Color(0xFFF2F1ED),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                    )
+                }
+            },
+            dismissButton = {
+                Surface(
+                    color = Color(0xFF1F2630),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.clickable { areaToDelete = null }
+                ) {
+                    Text(
+                        "Cancelar",
+                        color = Color(0xFFF2F1ED),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        )
+    }
+}
+
+// ── Helper composables para a DeveloperScreen ──
+
+@Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        color = Color(0xFF161B22),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(0xFFF2F1ED),
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StatRow(label: String, value: String, valueColor: Color = Color(0xFFF2F1ED)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted)
+        Text(value, style = MaterialTheme.typography.bodySmall, color = valueColor, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun AreaRow(
+    area: SupabaseClient.AreaStat,
+    onDelete: () -> Unit
+) {
+    val statusColor = when (area.status) {
+        "mapped" -> PresenceBlue
+        "mapping" -> LiveMedium
+        "failed" -> LiveHigh
+        else -> TabInactive
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .border(0.5.dp, CardBorder, RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(area.areaKey, style = MaterialTheme.typography.labelSmall, color = Color(0xFFF2F1ED))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(statusColor.copy(alpha = 0.2f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(area.status, style = MaterialTheme.typography.labelSmall, color = statusColor)
+                }
+            }
+            Text(
+                "${area.placesCount} lugares • ${area.mappedAt?.substringBefore("T") ?: "—"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = NiteflowTextMuted
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable { onDelete() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("🗑", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

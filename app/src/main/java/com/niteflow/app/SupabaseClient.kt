@@ -369,4 +369,110 @@ object SupabaseClient {
 
     private fun encode(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.toString()).replace("+", "%20")
+
+    // ── Developer Screen: diagnóstico e gerenciamento ──────────────────
+
+    data class AreaStat(
+        val areaKey: String,
+        val centerLat: Double,
+        val centerLng: Double,
+        val status: String,
+        val placesCount: Int,
+        val mappedAt: String?
+    )
+
+    data class LiveMovementStats(
+        val totalPlaces: Int,
+        val withLiveData: Int,
+        val withoutLiveData: Int,
+        val inCooldown: Int,
+        val totalFailedAttempts: Int,
+        val recentErrors: List<String>
+    )
+
+    /** Lista todas as áreas mapeadas para a tela de Desenvolvedor. */
+    internal suspend fun fetchAreaStats(): List<AreaStat> = withContext(Dispatchers.IO) {
+        val request = authorizedRequest(
+            "$SUPABASE_URL/rest/v1/area_cache?select=*&order=mapped_at.desc"
+        ).get().build()
+        val arr = JSONArray(executeForBody(request))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            AreaStat(
+                areaKey = o.getString("area_key"),
+                centerLat = o.optDouble("center_lat", 0.0),
+                centerLng = o.optDouble("center_lng", 0.0),
+                status = o.optString("status", "unknown"),
+                placesCount = o.optInt("places_count", 0),
+                mappedAt = o.optString("mapped_at").takeIf { it.isNotEmpty() }
+            )
+        }
+    }
+
+    /** Agrega estatísticas do Outscraper / live movement. */
+    internal suspend fun fetchLiveMovementStats(): LiveMovementStats = withContext(Dispatchers.IO) {
+        val request = authorizedRequest(
+            "$SUPABASE_URL/rest/v1/place_live_movement?select=has_live_data,no_live_until,no_live_attempts,last_error,updated_at"
+        ).get().build()
+        val arr = JSONArray(executeForBody(request))
+        var withLive = 0
+        var withoutLive = 0
+        var cooldown = 0
+        var totalAttempts = 0
+        val errors = mutableListOf<Pair<Long, String>>() // ms timestamp -> error
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optBoolean("has_live_data", false)) withLive++ else withoutLive++
+            totalAttempts += o.optInt("no_live_attempts", 0)
+            val noLiveUntil = o.optString("no_live_until")
+            if (noLiveUntil.isNotEmpty()) cooldown++
+            val err = o.optString("last_error")
+            val updated = o.optString("updated_at")
+            if (err.isNotEmpty()) {
+                errors.add(updated.hashCode().toLong() to err)
+            }
+        }
+        // Últimos 3 erros (ordenados por aparição, mais recentes primeiro)
+        val recent = errors.takeLast(3).map { it.second }.reversed()
+        LiveMovementStats(
+            totalPlaces = arr.length(),
+            withLiveData = withLive,
+            withoutLiveData = withoutLive,
+            inCooldown = cooldown,
+            totalFailedAttempts = totalAttempts,
+            recentErrors = recent
+        )
+    }
+
+    /** Deleta uma área e todos os lugares/dados associados. Cascade client-side. */
+    internal suspend fun deleteAreaCascade(areaKey: String): Int = withContext(Dispatchers.IO) {
+        // 1. Busca os place_ids da área
+        val selectReq = authorizedRequest(
+            "$SUPABASE_URL/rest/v1/places?source_area_key=eq.${encode(areaKey)}&select=place_id"
+        ).get().build()
+        val placeIds = JSONArray(executeForBody(selectReq))
+        val ids = (0 until placeIds.length()).map { placeIds.getJSONObject(it).getString("place_id") }
+
+        // 2. Deleta dados vinculados por place_id
+        for (pid in ids) {
+            deleteRows("place_live_movement", pid)
+            deleteRows("place_photos", pid)
+            deleteRows("place_types", pid)
+            deleteRows("user_presence", pid)
+        }
+
+        // 3. Deleta os lugares da área
+        val delPlaces = authorizedRequest(
+            "$SUPABASE_URL/rest/v1/places?source_area_key=eq.${encode(areaKey)}"
+        ).delete().build()
+        executeForBody(delPlaces)
+
+        // 4. Deleta o registro da área
+        val delArea = authorizedRequest(
+            "$SUPABASE_URL/rest/v1/area_cache?area_key=eq.${encode(areaKey)}"
+        ).delete().build()
+        executeForBody(delArea)
+
+        ids.size
+    }
 }
