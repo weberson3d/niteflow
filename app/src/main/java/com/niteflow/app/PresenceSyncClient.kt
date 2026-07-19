@@ -1,6 +1,11 @@
 package com.niteflow.app
 
+import android.content.Context
+import android.location.Location
+import android.net.Uri
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -8,100 +13,184 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-/**
- * Sincronização de presença com a tabela [user_presence] no Supabase.
- *
- * Usa a REST API diretamente (como o [SupabaseClient]).
- * O identificador é um UUID anônimo via [DeviceId] — será migrado
- * para user_id real quando houver Supabase Auth.
- */
-object PresenceSyncClient {
-
-    private const val SUPABASE_URL = "https://nqdkjhvpchosgmdnaacf.supabase.co"
-    private const val ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5xZGtqaHZwY2hvc2dtZG5hYWNmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEyMjY4MjMsImV4cCI6MjA5NjgwMjgyM30.ivizeISZbVCDz2-1VX32A1NYYMq7npxaUQLfojaiQgE"
-    private val JSON = "application/json; charset=utf-8".toMediaType()
-
+/** Client for the server-authoritative, privacy-preserving presence API. */
+internal object PresenceSyncClient {
+    private const val API = "${SupabaseClient.SUPABASE_URL}/functions/v1/presence-api"
+    private val jsonType = "application/json".toMediaType()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
+    @Volatile private var lastEligiblePlaceIds: List<String> = emptyList()
 
-    // ── modelo ──────────────────────────────────────────────────────────
-
-    data class Presence(
-        val deviceId: String,
-        val placeId: String?,
-        val latitude: Double,
-        val longitude: Double,
-        val detectedAt: String
+    data class AnonymousPerson(val id: String, val label: String)
+    data class Message(val id: String, val fromMe: Boolean, val body: String, val createdAt: Instant)
+    data class Story(
+        val id: String,
+        val imageUrl: String,
+        val createdAt: Instant,
+        val ownedByMe: Boolean,
+        val placeId: String? = null,
+        val placeName: String? = null
+    )
+    data class State(
+        val present: Boolean,
+        val placeId: String? = null,
+        val placeName: String? = null,
+        val verifiedUntil: Instant? = null,
+        val occupants: List<AnonymousPerson> = emptyList(),
+        val roomMessages: List<Message> = emptyList(),
+        val stories: List<Story> = emptyList()
     )
 
-    // ── operações ───────────────────────────────────────────────────────
-
-    /**
-     * Upsert (INSERT or UPDATE) da presença do meu dispositivo.
-     *
-     * Se eu estiver num lugar: placeId é preenchido.
-     * Se eu saí: placeId = null (limpa a FK).
-     */
-    internal suspend fun upsertMyPresence(
-        deviceId: String,
-        place: Place?,
-        lat: Double,
-        lng: Double
-    ) = withContext(Dispatchers.IO) {
-        val payload = JSONObject().apply {
-            put("device_id", deviceId)
-            put("place_id", place?.placeId ?: JSONObject.NULL)
-            put("latitude", lat)
-            put("longitude", lng)
-            put("detected_at", "now()")
+    suspend fun verify(location: Location, eligiblePlaceIds: List<String>? = null): State = post(JSONObject().apply {
+        if (eligiblePlaceIds != null) {
+            lastEligiblePlaceIds = eligiblePlaceIds.distinct().take(50)
         }
-        val request = Request.Builder()
-            .url("$SUPABASE_URL/rest/v1/user_presence")
-            .header("apikey", ANON_KEY)
-            .header("Authorization", "Bearer $ANON_KEY")
-            .header("Prefer", "resolution=merge-duplicates")
-            .post(payload.toString().toRequestBody(JSON))
-            .build()
-        client.newCall(request).execute()
-    }
+        put("action", "verify")
+        put("latitude", location.latitude)
+        put("longitude", location.longitude)
+        put("accuracy_m", if (location.hasAccuracy()) location.accuracy.toDouble() else 100.0)
+        put("captured_at", Instant.ofEpochMilli(location.time).toString())
+        put("eligible_place_ids", JSONArray(lastEligiblePlaceIds))
+    }).toState()
 
-    /** Quantas pessoas estão num lugar específico agora. */
-    internal suspend fun fetchPresenceCount(placeId: String): Int = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$SUPABASE_URL/rest/v1/user_presence?place_id=eq.${placeId}&select=device_id")
-            .header("apikey", ANON_KEY)
-            .header("Authorization", "Bearer $ANON_KEY")
-            .build()
-        val body = client.newCall(request).execute().body?.string() ?: "[]"
-        JSONArray(body).length()
-    }
+    suspend fun leave(): State = post(JSONObject().put("action", "leave")).toState()
+    suspend fun fetchState(): State = post(JSONObject().put("action", "state")).toState()
 
-    /** Lista de presenças de todos os lugares (para a aba Amigos, status global). */
-    internal suspend fun fetchAllPresences(): Map<String, Presence> = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$SUPABASE_URL/rest/v1/user_presence?select=*")
-            .header("apikey", ANON_KEY)
-            .header("Authorization", "Bearer $ANON_KEY")
+    suspend fun fetchPublicStories(placeIds: List<String>): List<Story> = post(
+        JSONObject().put("action", "public_stories").put("place_ids", JSONArray(placeIds.distinct().take(200)))
+    ).optJSONArray("stories").toStories()
+
+    suspend fun sendRoomMessage(message: String): State = post(
+        JSONObject().put("action", "send_room").put("message", message)
+    ).toState()
+
+    suspend fun fetchDirectMessages(peerId: String): List<Message> = post(
+        JSONObject().put("action", "direct_messages").put("peer_id", peerId)
+    ).optJSONArray("messages").toMessages()
+
+    suspend fun sendDirectMessage(peerId: String, message: String): List<Message> = post(
+        JSONObject().put("action", "send_direct").put("peer_id", peerId).put("message", message)
+    ).optJSONArray("messages").toMessages()
+
+    suspend fun uploadStory(context: Context, uri: Uri, placeId: String): State = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val type = resolver.getType(uri)?.takeIf { it in setOf("image/jpeg", "image/png", "image/webp") }
+            ?: "image/jpeg"
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Não foi possível ler a foto")
+        require(bytes.size <= 8 * 1024 * 1024) { "A foto deve ter no máximo 8 MB" }
+        val request = Request.Builder().url("$API/story")
+            .header("Authorization", "Bearer ${firebaseToken()}")
+            .header("apikey", SupabaseClient.ANON_KEY)
+            .header("x-place-id", placeId)
+            .header("x-file-type", type)
+            .post(bytes.toRequestBody(type.toMediaType()))
             .build()
-        val body = client.newCall(request).execute().body?.string() ?: "[]"
-        val arr = JSONArray(body)
-        val map = mutableMapOf<String, Presence>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            val devId = obj.getString("device_id")
-            val pId = if (obj.isNull("place_id")) null else obj.getString("place_id")
-            map[devId] = Presence(
-                deviceId = devId,
-                placeId = pId,
-                latitude = obj.optDouble("latitude", 0.0),
-                longitude = obj.optDouble("longitude", 0.0),
-                detectedAt = obj.optString("detected_at", "")
-            )
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val error = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
+                val message = when (error) {
+                    "presence_required" -> "Sua presença não está mais válida"
+                    "place_mismatch" -> "Você não está mais neste local"
+                    "invalid_image" -> "Escolha uma foto JPG, PNG ou WebP de até 8 MB"
+                    else -> error.ifBlank { "Falha ao publicar story (${response.code})" }
+                }
+                throw IllegalStateException(message)
+            }
+            JSONObject(body.ifBlank { "{}" }).toState()
         }
-        map
     }
+
+    suspend fun deleteStory(storyId: String): State = post(
+        JSONObject().put("action", "delete_story").put("story_id", storyId)
+    ).toState()
+
+    private suspend fun post(payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(API)
+            .header("Authorization", "Bearer ${firebaseToken()}")
+            .header("apikey", SupabaseClient.ANON_KEY)
+            .post(payload.toString().toRequestBody(jsonType))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val error = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
+                val message = when (error) {
+                    "presence_required" -> "Sua presença não está mais válida"
+                    "peer_left" -> "A outra pessoa saiu do local"
+                    "low_accuracy" -> "Aguardando um sinal de GPS mais preciso"
+                    "stale_location" -> "Aguardando uma localização atualizada"
+                    else -> error.ifBlank { "Falha ao confirmar presença (${response.code})" }
+                }
+                throw IllegalStateException(message)
+            }
+            JSONObject(body.ifBlank { "{}" })
+        }
+    }
+
+    private suspend fun firebaseToken(): String {
+        val user = FirebaseAuth.getInstance().currentUser ?: error("Usuário não autenticado")
+        return suspendCancellableCoroutine { continuation ->
+            user.getIdToken(false).addOnCompleteListener { task ->
+                val token = task.result?.token
+                if (task.isSuccessful && token != null) continuation.resume(token)
+                else continuation.resumeWithException(task.exception ?: IllegalStateException("Token indisponível"))
+            }
+        }
+    }
+
+    private fun JSONObject.toState() = State(
+        present = optBoolean("present", false),
+        placeId = optString("place_id").takeIf { it.isNotBlank() },
+        placeName = optString("place_name").takeIf { it.isNotBlank() },
+        verifiedUntil = optString("verified_until").takeIf { it.isNotBlank() }
+            ?.let { runCatching { Instant.parse(it) }.getOrNull() },
+        occupants = optJSONArray("occupants").let { rows ->
+            if (rows == null) emptyList() else (0 until rows.length()).mapNotNull { index ->
+                rows.optJSONObject(index)?.let { row ->
+                    row.optString("id").takeIf { it.isNotBlank() }?.let { AnonymousPerson(it, "Pessoa anônima") }
+                }
+            }
+        },
+        roomMessages = optJSONArray("room_messages").toMessages(),
+        stories = optJSONArray("stories").toStories()
+    )
+
+    private fun JSONArray?.toStories(): List<Story> = if (this == null) emptyList() else
+        (0 until length()).mapNotNull { index ->
+            optJSONObject(index)?.let { row ->
+                runCatching {
+                    Story(
+                        id = row.getString("id"),
+                        imageUrl = row.getString("image_url"),
+                        createdAt = Instant.parse(row.getString("created_at")),
+                        ownedByMe = row.optBoolean("owned_by_me", false),
+                        placeId = row.optString("place_id").takeIf { it.isNotBlank() },
+                        placeName = row.optString("place_name").takeIf { it.isNotBlank() }
+                    )
+                }.getOrNull()
+            }
+        }
+
+    private fun JSONArray?.toMessages(): List<Message> = if (this == null) emptyList() else
+        (0 until length()).mapNotNull { index ->
+            optJSONObject(index)?.let { row ->
+                runCatching {
+                    Message(
+                        id = row.getString("id"),
+                        fromMe = row.optBoolean("from_me"),
+                        body = row.getString("body"),
+                        createdAt = Instant.parse(row.getString("created_at"))
+                    )
+                }.getOrNull()
+            }
+        }
 }

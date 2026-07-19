@@ -28,6 +28,7 @@ internal object GooglePlacesClient {
         .build()
 
     suspend fun searchFirstPage(cell: AreaGrid.Cell): List<JSONObject> = withContext(Dispatchers.IO) {
+        val startedAt = System.currentTimeMillis()
         require(BuildConfig.GOOGLE_PLACES_API_KEY.isNotBlank()) {
             "GOOGLE_PLACES_API_KEY não configurada"
         }
@@ -62,9 +63,11 @@ internal object GooglePlacesClient {
         client.newCall(request).execute().use { response ->
             val responseBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                SupabaseClient.recordApiCall("google_places", "nearby_search", "error", response.code, System.currentTimeMillis() - startedAt, areaKey = cell.key, error = responseBody.take(500))
                 throw IllegalStateException("Google Places ${response.code}: $responseBody")
             }
             val places = JSONObject(responseBody).optJSONArray("places") ?: JSONArray()
+            SupabaseClient.recordApiCall("google_places", "nearby_search", if (places.length() == 0) "empty" else "success", response.code, System.currentTimeMillis() - startedAt, areaKey = cell.key)
             buildList {
                 for (index in 0 until places.length()) {
                     places.optJSONObject(index)?.let(::add)

@@ -1,5 +1,6 @@
 package com.niteflow.app
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -11,6 +12,8 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlin.math.absoluteValue
 
@@ -23,26 +26,154 @@ object SupabaseClient {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
+    @Volatile private var supportsSmartProbeSchema = false
+    @Volatile private var smartProbeSchemaChecked = false
 
     internal data class LiveMovement(
         val percent: Int,
         val hasLiveData: Boolean,
-        val fetchedAt: String?
+        val fetchedAt: String?,
+        val label: String?,
+        val historicalPercent: Int?
     )
+
+    internal data class LiveProbeMetadata(
+        val attemptedAt: Instant?,
+        val canProbeNow: Boolean,
+        val hasLiveData: Boolean,
+        val everHadLive: Boolean,
+        val lastLiveAt: Instant?,
+        val noLiveAttempts: Int,
+        val probeStage: String,
+        val outscraperDisabled: Boolean
+    )
+
+    /**
+     * Metadados leves para escolher quais lugares merecem uma das três chamadas.
+     * Não traz o payload nem chama o Outscraper.
+     */
+    internal suspend fun fetchLiveProbeMetadata(places: List<Place>): Map<String, LiveProbeMetadata> = withContext(Dispatchers.IO) {
+        if (places.isEmpty()) return@withContext emptyMap()
+        val ids = places.map { encode(it.placeId) }.joinToString(",")
+        val baseColumns = "place_id,fetched_at,valid_until,next_attempt_at,no_live_until,has_live_data,no_live_attempts"
+        val smartColumns = "last_live_at,ever_had_live,probe_stage,stage_misses,total_probe_attempts,total_live_checks,discovery_days_checked,last_discovery_date,last_historical_percent,last_probe_had_historical_movement,outscraper_disabled,live_payload"
+        val fallbackColumns = "$baseColumns,live_payload"
+        val body = if (!smartProbeSchemaChecked || supportsSmartProbeSchema) {
+            runCatching {
+                executeForBody(
+                    authorizedRequest(
+                        "$SUPABASE_URL/rest/v1/place_live_movement?place_id=in.($ids)&select=$baseColumns,$smartColumns"
+                    ).get().build()
+                ).also {
+                    supportsSmartProbeSchema = true
+                    smartProbeSchemaChecked = true
+                }
+            }.getOrElse {
+                // Compatibilidade enquanto a migração smart_live_probing ainda
+                // não tiver sido aplicada no projeto remoto.
+                supportsSmartProbeSchema = false
+                smartProbeSchemaChecked = true
+                executeForBody(
+                    authorizedRequest(
+                        "$SUPABASE_URL/rest/v1/place_live_movement?place_id=in.($ids)&select=$fallbackColumns"
+                    ).get().build()
+                )
+            }
+        } else {
+            executeForBody(
+                authorizedRequest(
+                    "$SUPABASE_URL/rest/v1/place_live_movement?place_id=in.($ids)&select=$fallbackColumns"
+                ).get().build()
+            )
+        }
+        val now = Instant.now()
+        JSONArray(body).let { rows ->
+            buildMap {
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    fun instant(key: String) = row.optString(key).takeIf { it.isNotBlank() }
+                        ?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                    val hasLive = row.optBoolean("has_live_data")
+                    val payloadIsCurrent = !hasLive || OutscraperClient.hasCurrentLiveEntry(
+                        row.optJSONObject("live_payload") ?: JSONObject(),
+                        now
+                    )
+                    val valid = instant("valid_until")?.isAfter(now) == true && payloadIsCurrent
+                    val next = instant("next_attempt_at")?.isAfter(now) == true
+                    put(
+                        row.optString("place_id"),
+                        LiveProbeMetadata(
+                            attemptedAt = instant("fetched_at"),
+                            canProbeNow = !row.optBoolean("outscraper_disabled") &&
+                                !valid && (!payloadIsCurrent || !next),
+                            hasLiveData = hasLive,
+                            everHadLive = everHadLive(row),
+                            lastLiveAt = instant("last_live_at"),
+                            noLiveAttempts = row.optInt("no_live_attempts", 0),
+                            probeStage = row.optString("probe_stage", PROBE_DISCOVERY),
+                            outscraperDisabled = row.optBoolean("outscraper_disabled")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Apaga o conteúdo vencido, mas preserva ever_had_live, last_live_at,
+     * probe_stage e next_attempt_at. O marcador permanente, e não o cache
+     * antigo, mantém o lugar prioritário para monitoramento ao vivo.
+     */
+    internal suspend fun clearExpiredLiveCache() = withContext(Dispatchers.IO) {
+        val now = Instant.now()
+        val body = JSONObject()
+            .put("live_percent", JSONObject.NULL)
+            .put("live_payload", JSONObject.NULL)
+            .put("has_live_data", false)
+            .put("is_live_open", JSONObject.NULL)
+            .put("valid_until", JSONObject.NULL)
+            .put("updated_at", now.toString())
+        val request = authorizedRequest(
+            "$SUPABASE_URL/rest/v1/place_live_movement?valid_until=lt.${encode(now.toString())}"
+        )
+            .header("Prefer", "return=minimal")
+            .patch(body.toString().toRequestBody(jsonMediaType))
+            .build()
+        executeForBody(request)
+    }
 
     internal suspend fun refreshLiveMovement(places: List<Place>): Map<String, LiveMovement> = withContext(Dispatchers.IO) {
         val result = linkedMapOf<String, LiveMovement>()
         for (place in places) {
             val existing = fetchLiveRow(place.placeId)
+            if (existing?.optBoolean("outscraper_disabled") == true) continue
             if (existing != null && !needsLiveRefresh(existing)) {
-                existing.optInt("live_percent", -1).takeIf { it >= 0 }?.let {
-                    result[place.placeId] = LiveMovement(it, existing.optBoolean("has_live_data"), existing.optString("fetched_at"))
+                existing.optInt("live_percent", -1)
+                    .takeIf { it >= 0 && cachedLiveIsCurrent(existing, Instant.now()) }
+                    ?.let {
+                    result[place.placeId] = LiveMovement(it, existing.optBoolean("has_live_data"), existing.optString("fetched_at"), liveLabel(existing), OutscraperClient.historicalPercentAt(existing.optJSONObject("live_payload") ?: JSONObject(), Instant.now()))
                 }
                 continue
             }
             try {
-                val live = OutscraperClient.fetch(place.placeId)
+                val live = OutscraperClient.fetch(place)
                 val now = Instant.now()
+                val wasEverLive = everHadLive(existing)
+                if (live.hasLiveData || wasEverLive) {
+                    // Compatibilidade temporária com o schema remoto antigo.
+                    live.payload.put(LEGACY_EVER_LIVE_MARKER, true)
+                }
+                val historicalMovementExpected = (live.historicalPercentAtFetch ?: 0) > 0
+                val attempts = if (live.hasLiveData) {
+                    0
+                } else {
+                    (existing?.optInt("no_live_attempts", 0) ?: 0) + if (historicalMovementExpected) 1 else 0
+                }
+                val probePlan = if (live.hasLiveData) {
+                    ProbePlan(PROBE_TRUSTED, 0, nextLiveHour(now), now, 0, null)
+                } else {
+                    nextProbeAfterNoLive(now, existing, attempts, historicalMovementExpected, live.payload)
+                }
                 val row = JSONObject()
                     .put("place_id", place.placeId)
                     .put("live_percent", live.percent ?: JSONObject.NULL)
@@ -50,32 +181,71 @@ object SupabaseClient {
                     .put("has_live_data", live.hasLiveData)
                     .put("is_live_open", live.isOpen ?: JSONObject.NULL)
                     .put("fetched_at", now.toString())
-                    .put("valid_until", now.plusSeconds(3600).toString())
-                    .put("next_attempt_at", now.plusSeconds(3600).toString())
+                    .put("valid_until", nextLiveHour(now).toString())
+                    .put("next_attempt_at", probePlan.nextAttemptAt.toString())
                     .put("no_live_until", JSONObject.NULL)
                     .put("wait_for_reopen", !live.hasLiveData)
-                    .put("no_live_attempts", if (live.hasLiveData) 0 else (existing?.optInt("no_live_attempts", 0) ?: 0) + 1)
+                    .put("no_live_attempts", attempts)
                     .put("last_error", JSONObject.NULL)
                     .put("updated_at", now.toString())
-                val attempts = row.optInt("no_live_attempts")
-                if (!live.hasLiveData && attempts >= 2) {
-                    row.put("no_live_until", now.plusSeconds(24 * 3600L).toString())
+                if (supportsSmartProbeSchema) {
+                    row.put(
+                        "last_live_at",
+                        when {
+                            live.hasLiveData -> now.toString()
+                            existing?.optString("last_live_at").isNullOrBlank() -> JSONObject.NULL
+                            else -> existing?.optString("last_live_at")
+                        }
+                    )
+                        .put("ever_had_live", live.hasLiveData || everHadLive(existing))
+                        .put("total_probe_attempts", (existing?.optInt("total_probe_attempts", 0) ?: 0) + 1)
+                        .put("total_live_checks", (existing?.optInt("total_live_checks", 0) ?: 0) + if (live.hasLiveData) 1 else 0)
+                        .put("probe_stage", probePlan.stage)
+                        .put("stage_misses", probePlan.stageMisses)
+                        .put("stage_started_at", probePlan.stageStartedAt.toString())
+                        .put("discovery_days_checked", probePlan.discoveryDaysChecked)
+                        .put("last_discovery_date", probePlan.lastDiscoveryDate?.toString() ?: JSONObject.NULL)
+                        .put("last_historical_percent", live.historicalPercentAtFetch ?: JSONObject.NULL)
+                        .put("last_probe_had_historical_movement", historicalMovementExpected)
                 }
                 upsertLiveRow(row)
-                live.percent?.let { result[place.placeId] = LiveMovement(it, live.hasLiveData, now.toString()) }
+                live.percent?.let { result[place.placeId] = LiveMovement(it, live.hasLiveData, now.toString(), live.liveLabel, live.historicalPercentAtFetch) }
             } catch (error: Exception) {
                 val now = Instant.now()
                 val row = JSONObject()
                     .put("place_id", place.placeId)
-                    .put("has_live_data", false)
-                    .put("next_attempt_at", now.plusSeconds(3600).toString())
+                    // Erro técnico não é evidência de ausência de live e não
+                    // altera contadores nem o estado confiável do lugar.
+                    .put("next_attempt_at", now.plusSeconds(30 * 60L).toString())
                     .put("last_error", error.message ?: error.javaClass.simpleName)
-                    .put("no_live_attempts", (existing?.optInt("no_live_attempts", 0) ?: 0) + 1)
                     .put("updated_at", now.toString())
                 upsertLiveRow(row)
             }
         }
         result
+    }
+
+    /** Reads only the cached live rows; it never calls Outscraper. */
+    internal suspend fun fetchCachedLiveMovement(places: List<Place>): Map<String, LiveMovement> = withContext(Dispatchers.IO) {
+        if (places.isEmpty()) return@withContext emptyMap()
+        val ids = places.map { encode(it.placeId) }.joinToString(",")
+        val request = authorizedRequest(
+            "$SUPABASE_URL/rest/v1/place_live_movement?place_id=in.($ids)&select=place_id,live_percent,has_live_data,fetched_at,valid_until,live_payload,outscraper_disabled"
+        ).get().build()
+        val rows = JSONArray(executeForBody(request))
+        buildMap {
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                if (row.optBoolean("outscraper_disabled")) continue
+                val validUntil = row.optString("valid_until").takeIf { it.isNotBlank() }
+                    ?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                if (validUntil == null || !validUntil.isAfter(Instant.now()) || !cachedLiveIsCurrent(row, Instant.now())) continue
+                val percent = row.optInt("live_percent", -1)
+                if (percent >= 0) {
+                    put(row.optString("place_id"), LiveMovement(percent, row.optBoolean("has_live_data"), row.optString("fetched_at"), liveLabel(row), OutscraperClient.historicalPercentAt(row.optJSONObject("live_payload") ?: JSONObject(), Instant.now())))
+                }
+            }
+        }
     }
 
     private fun fetchLiveRow(placeId: String): JSONObject? {
@@ -86,8 +256,69 @@ object SupabaseClient {
         return JSONArray(body).optJSONObject(0)
     }
 
+    /** Histórico original do Popular Times salvo no payload do provider. */
+    internal suspend fun fetchPopularTimes(placeId: String): Map<Int, List<PopularTimePoint>> = withContext(Dispatchers.IO) {
+        val row = fetchLiveRow(placeId) ?: return@withContext emptyMap()
+        parsePopularTimes(row.optJSONObject("live_payload"))
+    }
+
+    private fun parsePopularTimes(payload: JSONObject?): Map<Int, List<PopularTimePoint>> {
+        val days = payload?.optJSONArray("popular_times") ?: return emptyMap()
+        return buildMap {
+            for (index in 0 until days.length()) {
+                val day = days.optJSONObject(index) ?: continue
+                if (day.optString("day").equals("live", ignoreCase = true)) continue
+                val dayNumber = when (val raw = day.opt("day")) {
+                    is Number -> raw.toInt()
+                    is String -> when (raw.lowercase()) {
+                        "monday", "segunda", "segunda-feira" -> 1
+                        "tuesday", "terça", "terça-feira" -> 2
+                        "wednesday", "quarta", "quarta-feira" -> 3
+                        "thursday", "quinta", "quinta-feira" -> 4
+                        "friday", "sexta", "sexta-feira" -> 5
+                        "saturday", "sábado" -> 6
+                        "sunday", "domingo" -> 7
+                        else -> -1
+                    }
+                    else -> -1
+                }
+                if (dayNumber !in 1..7) continue
+                val slots = day.optJSONArray("popular_times") ?: continue
+                val points = buildList {
+                    for (slotIndex in 0 until slots.length()) {
+                        val slot = slots.optJSONObject(slotIndex) ?: continue
+                        val hour = slot.optInt("hour", -1)
+                        val percentage = slot.optInt("percentage", -1)
+                        if (hour in 0..23 && percentage in 0..100) add(PopularTimePoint(hour, percentage))
+                    }
+                }.distinctBy { it.hour }.sortedBy { it.hour }
+                if (points.isNotEmpty()) put(dayNumber, points)
+            }
+        }
+    }
+
+    private fun liveLabel(row: JSONObject): String? {
+        val payload = row.optJSONObject("live_payload") ?: return null
+        val current = payload.opt("current_popular_times") as? JSONObject
+        if (current != null) {
+            return current.optString("title").takeIf { it.isNotBlank() }
+                ?.let(OutscraperClient::formatLiveLabel)
+        }
+        val popular = payload.optJSONArray("popular_times") ?: return null
+        for (i in 0 until popular.length()) {
+            val item = popular.optJSONObject(i) ?: continue
+            if (item.optString("day").equals("live", ignoreCase = true)) {
+                return item.optString("title").takeIf { it.isNotBlank() }
+                    ?.let(OutscraperClient::formatLiveLabel)
+            }
+        }
+        return null
+    }
+
     private fun needsLiveRefresh(row: JSONObject): Boolean {
+        if (row.optBoolean("outscraper_disabled")) return false
         val now = Instant.now()
+        if (row.optBoolean("has_live_data") && !cachedLiveIsCurrent(row, now)) return true
         val noLiveUntil = row.optString("no_live_until").takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() }
         if (noLiveUntil != null && noLiveUntil.isAfter(now)) return false
         val validUntil = row.optString("valid_until").takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() }
@@ -96,12 +327,150 @@ object SupabaseClient {
         return nextAttempt == null || !nextAttempt.isAfter(now)
     }
 
+    private fun cachedLiveIsCurrent(row: JSONObject, now: Instant): Boolean =
+        row.optBoolean("has_live_data") &&
+            OutscraperClient.hasCurrentLiveEntry(row.optJSONObject("live_payload") ?: JSONObject(), now)
+
+    /** O provider atualiza por hora; cache expira no próximo horário cheio. */
+    private fun nextLiveHour(now: Instant): Instant = now.truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+        .plus(1, java.time.temporal.ChronoUnit.HOURS)
+
+    private data class ProbePlan(
+        val stage: String,
+        val stageMisses: Int,
+        val nextAttemptAt: Instant,
+        val stageStartedAt: Instant,
+        val discoveryDaysChecked: Int,
+        val lastDiscoveryDate: LocalDate?
+    )
+
+    private fun nextProbeAfterNoLive(
+        now: Instant,
+        row: JSONObject?,
+        attempts: Int,
+        historicalMovementExpected: Boolean,
+        payload: JSONObject
+    ): ProbePlan {
+        if (!supportsSmartProbeSchema) {
+            // No schema antigo também evitamos várias negativas no mesmo dia.
+            val target = startOfNextLocalDay(now)
+            return ProbePlan(PROBE_DISCOVERY, attempts, scheduledAt(payload, target), now, attempts, localDate(now))
+        }
+        if (everHadLive(row)) {
+            // Trusted nunca entra em zona morta; apenas reduz chamadas quando o
+            // provider não apresenta um live naquele momento.
+            val nextAttempt = if (historicalMovementExpected) {
+                // O provider omitiu live num horário que historicamente tem
+                // movimento. Revalida cedo sem transformar ausência em zero.
+                now.plusSeconds(TRUSTED_LIVE_RETRY_SECONDS)
+            } else {
+                scheduledAt(payload, now.plusSeconds(3 * 3600L))
+            }
+            Log.i(
+                TAG,
+                "trusted live ausente; historicalExpected=$historicalMovementExpected " +
+                    "nextAttemptAt=$nextAttempt"
+            )
+            return ProbePlan(PROBE_TRUSTED, 0, nextAttempt, stageStart(row, now), 0, null)
+        }
+
+        val currentStage = row?.optString("probe_stage", PROBE_DISCOVERY)
+            ?.takeIf { it in PROBE_STAGES } ?: PROBE_DISCOVERY
+        val currentStageStart = stageStart(row, now)
+        val misses = (row?.optInt("stage_misses", 0) ?: 0) + if (historicalMovementExpected) 1 else 0
+        val stageAgeSeconds = java.time.Duration.between(currentStageStart, now).seconds.coerceAtLeast(0)
+        val today = localDate(now)
+        val previousDiscoveryDate = row?.optString("last_discovery_date")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val isNewDiscoveryDay = historicalMovementExpected && previousDiscoveryDate != today
+        val discoveryDays = (row?.optInt("discovery_days_checked", 0) ?: 0) + if (isNewDiscoveryDay) 1 else 0
+
+        return when (currentStage) {
+            PROBE_DISCOVERY -> {
+                // Cinco vazios só rebaixam se vierem de cinco datas diferentes.
+                if (discoveryDays >= 5) {
+                    val target = now.plusSeconds(84 * 3600L)
+                    ProbePlan(PROBE_WEEKLY_TWICE, 0, scheduledAt(payload, target), now, discoveryDays, today)
+                } else {
+                    val target = startOfNextLocalDay(now)
+                    ProbePlan(PROBE_DISCOVERY, misses, scheduledAt(payload, target), currentStageStart, discoveryDays, if (isNewDiscoveryDay) today else previousDiscoveryDate)
+                }
+            }
+            PROBE_WEEKLY_TWICE -> {
+                if (misses >= 8 && stageAgeSeconds >= 28 * 24 * 3600L) {
+                    val target = now.plusSeconds(7 * 24 * 3600L)
+                    ProbePlan(PROBE_WEEKLY_ONCE, 0, scheduledAt(payload, target), now, discoveryDays, previousDiscoveryDate)
+                } else {
+                    val target = now.plusSeconds(84 * 3600L)
+                    ProbePlan(PROBE_WEEKLY_TWICE, misses, scheduledAt(payload, target), currentStageStart, discoveryDays, previousDiscoveryDate)
+                }
+            }
+            PROBE_WEEKLY_ONCE -> {
+                if (misses >= 4 && stageAgeSeconds >= 28 * 24 * 3600L) {
+                    val target = now.plusSeconds(30 * 24 * 3600L)
+                    ProbePlan(PROBE_MONTHLY, 0, scheduledAt(payload, target), now, discoveryDays, previousDiscoveryDate)
+                } else {
+                    val target = now.plusSeconds(7 * 24 * 3600L)
+                    ProbePlan(PROBE_WEEKLY_ONCE, misses, scheduledAt(payload, target), currentStageStart, discoveryDays, previousDiscoveryDate)
+                }
+            }
+            PROBE_MONTHLY -> {
+                val target = now.plusSeconds(30 * 24 * 3600L)
+                ProbePlan(PROBE_MONTHLY, misses, scheduledAt(payload, target), currentStageStart, discoveryDays, previousDiscoveryDate)
+            }
+            else -> ProbePlan(PROBE_DISCOVERY, misses, scheduledAt(payload, startOfNextLocalDay(now)), currentStageStart, discoveryDays, previousDiscoveryDate)
+        }
+    }
+
+    private fun stageStart(row: JSONObject?, fallback: Instant): Instant = row
+        ?.optString("stage_started_at")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        ?: fallback
+
+    private fun localDate(instant: Instant): LocalDate = instant.atZone(ZoneId.of("America/Fortaleza")).toLocalDate()
+
+    private fun startOfNextLocalDay(now: Instant): Instant = localDate(now).plusDays(1)
+        .atStartOfDay(ZoneId.of("America/Fortaleza"))
+        .toInstant()
+
+    private fun scheduledAt(payload: JSONObject, target: Instant): Instant =
+        OutscraperClient.nextHistoricalMovementAt(payload, target) ?: target
+
+    private fun everHadLive(row: JSONObject?): Boolean = row?.let {
+        it.optBoolean("ever_had_live") ||
+            it.optBoolean("has_live_data") ||
+            it.optJSONObject("live_payload")?.optBoolean(LEGACY_EVER_LIVE_MARKER) == true
+    } == true
+
+    private const val PROBE_TRUSTED = "trusted"
+    private const val PROBE_DISCOVERY = "discovery"
+    private const val PROBE_WEEKLY_TWICE = "weekly_twice"
+    private const val PROBE_WEEKLY_ONCE = "weekly_once"
+    private const val PROBE_MONTHLY = "monthly"
+    private const val TRUSTED_LIVE_RETRY_SECONDS = 30 * 60L
+    private const val TAG = "Niteflow.LiveProbe"
+    private const val LEGACY_EVER_LIVE_MARKER = "_niteflow_ever_had_live"
+    private val PROBE_STAGES = setOf(PROBE_TRUSTED, PROBE_DISCOVERY, PROBE_WEEKLY_TWICE, PROBE_WEEKLY_ONCE, PROBE_MONTHLY)
+
     private fun upsertLiveRow(row: JSONObject) {
         val request = authorizedRequest("$SUPABASE_URL/rest/v1/place_live_movement?on_conflict=place_id")
             .header("Prefer", "resolution=merge-duplicates,return=minimal")
             .post(row.toString().toRequestBody(jsonMediaType))
             .build()
         executeForBody(request)
+    }
+
+    internal suspend fun sendPlaceToDeadZone(placeId: String) = withContext(Dispatchers.IO) {
+        val row = JSONObject()
+            .put("place_id", placeId)
+            .put("outscraper_disabled", true)
+            .put("outscraper_disabled_at", Instant.now().toString())
+            .put("outscraper_disabled_reason", "manual_developer_action")
+            .put("next_attempt_at", JSONObject.NULL)
+            .put("updated_at", Instant.now().toString())
+        upsertLiveRow(row)
     }
 
     internal suspend fun fetchPlaces(): List<Place> = withContext(Dispatchers.IO) {
@@ -118,18 +487,14 @@ object SupabaseClient {
                 val reviews = obj.optInt("user_ratings_total", 0)
                 val businessStatus = obj.optString("business_status").takeIf { it.isNotBlank() }
                 val regularHours = obj.optJSONObject("regular_opening_hours")
-                val fallbackOpen = nullableBoolean(obj, "open_now")
                 val calculatedOpenNow = OpeningHoursUtils.isOpenNow(
                     businessStatus = businessStatus,
                     regularOpeningHours = regularHours,
                     utcOffsetMinutes = nullableInt(obj, "utc_offset_minutes"),
-                    fallbackOpenNow = fallbackOpen
+                    fallbackOpenNow = null
                 )
-                // O campo open_now vem do currentOpeningHours salvo pelo Google
-                // e é a fonte imediata para o anel do mapa. O cálculo pelos
-                // períodos regulares continua como fallback para registros antigos.
-                // open_now salvo pelo Google representa o instante da coleta e
-                // fica obsoleto. Recalcula sempre pelos horarios regulares.
+                // O estado exibido é calculado somente pelos horários regulares
+                // e pelo status operacional armazenados no Supabase.
                 val isOpenNow = calculatedOpenNow
 
                 add(
@@ -152,7 +517,13 @@ object SupabaseClient {
                         longitude = obj.optDouble("longitude", 0.0),
                         placeId = placeId,
                         isOpenNow = isOpenNow,
-                        openingHours = OpeningHoursUtils.formatForDisplay(regularHours)
+                        openingHours = OpeningHoursUtils.formatForDisplay(regularHours),
+                        isAlwaysOpen = OpeningHoursUtils.isAlwaysOpen(regularHours),
+                        searchAddress = sequenceOf(
+                            obj.optString("vicinity"),
+                            obj.optString("formatted_address"),
+                            obj.optString("short_formatted_address")
+                        ).firstOrNull { it.isNotBlank() }
                     )
                 )
             }
@@ -232,7 +603,6 @@ object SupabaseClient {
             .put("vicinity", valueOrNull(place, "shortFormattedAddress"))
             .put("formatted_address", valueOrNull(place, "formattedAddress"))
             .put("short_formatted_address", valueOrNull(place, "shortFormattedAddress"))
-            .put("open_now", currentHours?.let { valueOrNull(it, "openNow") } ?: JSONObject.NULL)
             .put("primary_type", valueOrNull(place, "primaryType"))
             .put(
                 "primary_type_display_name",
@@ -331,10 +701,25 @@ object SupabaseClient {
 
     private fun extractCategory(obj: JSONObject): String {
         val primaryType = obj.optString("primary_type").takeIf { it.isNotBlank() }
-        val type = primaryType ?: obj.optJSONArray("place_types")
-            ?.optJSONObject(0)?.optString("type")
+        val types = obj.optJSONArray("place_types")?.let { array ->
+            buildList {
+                for (i in 0 until array.length()) {
+                    array.optJSONObject(i)?.optString("type")?.takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+        }.orEmpty()
+        // A relação do Supabase não garante ordem. Um restaurante que também é
+        // bar/cocktail bar precisa entrar no catálogo noturno.
+        val nightlifeType = types.firstOrNull {
+            it == "bar" || it == "night_club" || it == "cocktail_bar" || it == "pub"
+        }
+        // Prioriza um tipo noturno quando o registro possui mais de uma
+        // categoria. Assim "Espeto Bar" não fica classificado apenas como
+        // restaurante e desaparece do mapa/lista de lugares abertos.
+        val type = nightlifeType ?: primaryType ?: types.firstOrNull()
         return when (type) {
             "bar" -> "Bar"
+            "cocktail_bar", "pub" -> "Bar"
             "restaurant" -> "Restaurante"
             "night_club" -> "Balada"
             "cafe" -> "Café"
@@ -352,15 +737,6 @@ object SupabaseClient {
         else -> (5..40).random()
     }
 
-    private fun nullableBoolean(obj: JSONObject, key: String): Boolean? {
-        if (!obj.has(key) || obj.isNull(key)) return null
-        return when (val value = obj.opt(key)) {
-            is Boolean -> value
-            is String -> value.toBooleanStrictOrNull()
-            else -> null
-        }
-    }
-
     private fun nullableInt(obj: JSONObject, key: String): Int? =
         if (!obj.has(key) || obj.isNull(key)) null else obj.optInt(key)
 
@@ -371,6 +747,43 @@ object SupabaseClient {
         URLEncoder.encode(value, StandardCharsets.UTF_8.toString()).replace("+", "%20")
 
     // ── Developer Screen: diagnóstico e gerenciamento ──────────────────
+
+    data class ApiCallStats(
+        val googleTotal: Int,
+        val googleErrors: Int,
+        val outscraperTotal: Int,
+        val outscraperErrors: Int,
+        val lastProvider: String?,
+        val lastAt: String?
+    )
+
+    internal suspend fun recordApiCall(provider: String, operation: String, status: String,
+                                       httpStatus: Int? = null, durationMs: Long? = null,
+                                       placeId: String? = null, areaKey: String? = null,
+                                       error: String? = null) = withContext(Dispatchers.IO) {
+        val row = JSONObject().put("provider", provider).put("operation", operation)
+            .put("status", status).put("http_status", httpStatus ?: JSONObject.NULL)
+            .put("duration_ms", durationMs ?: JSONObject.NULL).put("place_id", placeId ?: JSONObject.NULL)
+            .put("area_key", areaKey ?: JSONObject.NULL).put("error_message", error ?: JSONObject.NULL)
+        runCatching { executeForBody(authorizedRequest("$SUPABASE_URL/rest/v1/api_call_logs")
+            .header("Prefer", "return=minimal").post(row.toString().toRequestBody(jsonMediaType)).build()) }
+    }
+
+    internal suspend fun fetchApiCallStats(): ApiCallStats = withContext(Dispatchers.IO) {
+        val request = authorizedRequest("$SUPABASE_URL/rest/v1/api_call_logs?select=provider,status,created_at&order=created_at.desc&limit=500").get().build()
+        val arr = JSONArray(executeForBody(request))
+        var google = 0; var googleErrors = 0; var outscraper = 0; var outscraperErrors = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            when (o.optString("provider")) {
+                "google_places" -> { google++; if (o.optString("status") == "error") googleErrors++ }
+                "outscraper" -> { outscraper++; if (o.optString("status") == "error") outscraperErrors++ }
+            }
+        }
+        val last = arr.optJSONObject(0)
+        ApiCallStats(google, googleErrors, outscraper, outscraperErrors,
+            last?.optString("provider")?.takeIf { it.isNotBlank() }, last?.optString("created_at"))
+    }
 
     data class AreaStat(
         val areaKey: String,
@@ -446,6 +859,10 @@ object SupabaseClient {
 
     /** Deleta uma área e todos os lugares/dados associados. Cascade client-side. */
     internal suspend fun deleteAreaCascade(areaKey: String): Int = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("p_area_key", areaKey)
+        return@withContext executeForBody(authorizedRequest("$SUPABASE_URL/rest/v1/rpc/delete_area_cascade")
+            .post(payload.toString().toRequestBody(jsonMediaType)).build()).trim().toIntOrNull() ?: 0
+        /*
         // 1. Busca os place_ids da área
         val selectReq = authorizedRequest(
             "$SUPABASE_URL/rest/v1/places?source_area_key=eq.${encode(areaKey)}&select=place_id"
@@ -473,6 +890,6 @@ object SupabaseClient {
         ).delete().build()
         executeForBody(delArea)
 
-        ids.size
+        ids.size */
     }
 }

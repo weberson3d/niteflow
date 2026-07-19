@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "382091917443",
+    "project_id": "auria-7720c",
+    "storage_bucket": "auria-7720c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:382091917443:android:dd80c91c0b0d87da1003b6",
+        "android_client_info": {
+          "package_name": "com.niteflow.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "382091917443-50f3khpjd81it8nr3dbnvgene8eihfjm.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.niteflow.app",
+            "certificate_hash": "8a2b6946f453ea3ea1c97aa570e3580c2cc1ac8a"
+          }
+        },
+        {
+          "client_id": "382091917443-nu8hal00pb23r5bvdfdsnkcromovna74.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC2zq58NsiDheJzyM4fAUsMmGYemLBbysI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "382091917443-nu8hal00pb23r5bvdfdsnkcromovna74.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

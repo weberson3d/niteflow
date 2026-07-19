@@ -14,4 +14,39 @@ class ExampleUnitTest {
     fun addition_isCorrect() {
         assertEquals(4, 2 + 2)
     }
+
+    @Test
+    fun liveHour_acceptsCurrentAndPreviousHourAcrossMidnight() {
+        assertTrue(OutscraperClient.isLiveHourCurrent(currentHour = 1, reportedHour = 1))
+        assertTrue(OutscraperClient.isLiveHourCurrent(currentHour = 1, reportedHour = 0))
+        assertTrue(OutscraperClient.isLiveHourCurrent(currentHour = 0, reportedHour = 23))
+    }
+
+    @Test
+    fun liveHour_rejectsStaleOutscraperReading() {
+        assertFalse(OutscraperClient.isLiveHourCurrent(currentHour = 1, reportedHour = 22))
+        assertFalse(OutscraperClient.isLiveHourCurrent(currentHour = 1, reportedHour = 23))
+    }
+
+    @Test
+    fun outscraperQuery_usesPlaceNameAndAddressInsteadOfCachedPlaceIdLookup() {
+        val place = Place(
+            id = 1,
+            name = "Deu Praia - Cozinha e Bar",
+            category = "Bar",
+            reviews = 438,
+            rating = 4.3,
+            distance = "6,2 km",
+            occupancyPct = 0,
+            closesAt = "Aberto agora",
+            stories = 0,
+            placeId = "ChIJPZCQBWpR3ZIRpDemGzA0EfE",
+            searchAddress = "Av. B - Cidade Jardim, Parauapebas - PA, Brasil"
+        )
+
+        assertEquals(
+            "Deu Praia - Cozinha e Bar, Av. B - Cidade Jardim, Parauapebas - PA, Brasil",
+            OutscraperClient.localizedQuery(place)
+        )
+    }
 }

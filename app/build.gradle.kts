@@ -5,6 +5,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+if (rootProject.file("app/google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val localProperties = Properties().apply {
     rootProject.file("local.properties").inputStream().use { load(it) }
 }
@@ -28,6 +32,8 @@ android {
         buildConfigField("String", "GOOGLE_PLACES_API_KEY", "\"$googlePlacesApiKey\"")
         val outscraperApiKey = localProperties.getProperty("OUTSCRAPER_API_KEY", "")
         buildConfigField("String", "OUTSCRAPER_API_KEY", "\"$outscraperApiKey\"")
+        val firebaseWebClientId = localProperties.getProperty("FIREBASE_WEB_CLIENT_ID", "")
+        buildConfigField("String", "FIREBASE_WEB_CLIENT_ID", "\"$firebaseWebClientId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -39,6 +45,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+    }
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("app/auria-debug.jks")
+            storePassword = "android"
+            keyAlias = "auria-debug"
+            keyPassword = "android"
         }
     }
     compileOptions {
@@ -65,6 +79,12 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.okhttp)
     implementation(libs.play.services.location)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
+    implementation(libs.osmdroid.android)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

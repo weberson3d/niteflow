@@ -57,7 +57,7 @@ import com.niteflow.app.ui.theme.PresenceBlue
  *  3. Se negar permanentemente, mostra botão "Abrir configurações".
  */
 @Composable
-fun LocationPermissionGate() {
+fun LocationPermissionGate(onGranted: () -> Unit) {
     val context = LocalContext.current
     var deniedPermanently by remember { mutableStateOf(false) }
 
@@ -66,6 +66,7 @@ fun LocationPermissionGate() {
     ) { result ->
         val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) onGranted()
         // O MainActivity recompõe checando hasLocationPermission; se ainda não
         // foi concedida, marcamos como negada permanentemente (segunda negativa
         // esconde o diálogo do sistema).

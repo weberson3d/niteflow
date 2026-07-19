@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -27,19 +28,26 @@ import kotlinx.coroutines.launch
  */
 class LocationForegroundService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var workersStarted = false
+    private var presentPlaceId: String? = null
+    private var presentPlaceName: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        NotificationCenter.createChannels(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopSelf()
+                scope.launch {
+                    runCatching { PresenceSyncClient.leave() }
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
         }
@@ -56,10 +64,37 @@ class LocationForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        // Coleta os updates do FusedLocation e emite para o LocationClient.stateFlow.
-        scope.launch {
-            LocationClient.locationUpdates(this@LocationForegroundService).collect { loc ->
-                LocationClient.emitLocation(loc)
+        if (!workersStarted) {
+            workersStarted = true
+            // Coleta os updates do FusedLocation e emite para o LocationClient.stateFlow.
+            scope.launch {
+                LocationClient.locationUpdates(this@LocationForegroundService).collect { loc ->
+                    LocationClient.emitLocation(loc)
+                    // A transição só é emitida após a confirmação autoritativa do servidor.
+                    runCatching { PresenceSyncClient.verify(loc) }.getOrNull()?.let { state ->
+                        if (state.present && state.placeId != null && state.placeId != presentPlaceId) {
+                            if (presentPlaceId != null) {
+                                NotificationCenter.showPresence(this@LocationForegroundService, false, presentPlaceId, presentPlaceName)
+                            }
+                            presentPlaceId = state.placeId
+                            presentPlaceName = state.placeName
+                            NotificationCenter.showPresence(this@LocationForegroundService, true, state.placeId, state.placeName)
+                        } else if (!state.present && presentPlaceId != null) {
+                            NotificationCenter.showPresence(this@LocationForegroundService, false, presentPlaceId, presentPlaceName)
+                            presentPlaceId = null
+                            presentPlaceName = null
+                        }
+                    }
+                }
+            }
+            // Caixa Supabase: só confirma a entrega depois que o Android conseguiu exibir.
+            scope.launch {
+                while (true) {
+                    runCatching {
+                        NotificationCenter.sync(this@LocationForegroundService)
+                    }
+                    delay(30_000)
+                }
             }
         }
 
@@ -72,7 +107,7 @@ class LocationForegroundService : Service() {
     }
 
     private fun buildNotification() = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+        .setSmallIcon(R.drawable.ic_auria_notification)
         .setContentTitle("Niteflow")
         .setContentText("Rastreando localização para mostrar o que está perto")
         .setOngoing(true)

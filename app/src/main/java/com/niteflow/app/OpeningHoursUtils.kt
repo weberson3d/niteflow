@@ -9,6 +9,22 @@ internal object OpeningHoursUtils {
     private const val MINUTES_PER_DAY = 24 * 60
     private const val MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY
 
+    fun isAlwaysOpen(regularOpeningHours: JSONObject?): Boolean {
+        val periods = regularOpeningHours?.optJSONArray("periods") ?: return false
+        val descriptions = regularOpeningHours.optJSONArray("weekdayDescriptions")
+        if (descriptions != null) {
+            for (i in 0 until descriptions.length()) {
+                if (descriptions.optString(i).contains("24 hora", ignoreCase = true)) return true
+            }
+        }
+        for (i in 0 until periods.length()) {
+            val period = periods.optJSONObject(i) ?: continue
+            val open = period.optJSONObject("open") ?: continue
+            if (open.optInt("hour", -1) == 0 && open.optInt("minute", -1) == 0 && period.optJSONObject("close") == null) return true
+        }
+        return false
+    }
+
     /** Calcula o estado atual usando os períodos regulares salvos no Supabase. */
     fun isOpenNow(
         businessStatus: String?,
