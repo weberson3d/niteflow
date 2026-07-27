@@ -52,8 +52,7 @@ import com.niteflow.app.ui.theme.PresenceBlue
  *
  * Fluxo:
  *  1. Pede FINE + COARSE juntos.
- *  2. Se conceder, o [MainActivity] recompõe e mostra o app (o background
- *     location é pedido depois, num fluxo dedicado, pois o Android exige isso).
+ *  2. Se conceder, o [MainActivity] recompõe e mostra o app.
  *  3. Se negar permanentemente, mostra botão "Abrir configurações".
  */
 @Composable

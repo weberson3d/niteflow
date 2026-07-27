@@ -28,7 +28,6 @@ internal object NotificationCenter {
     val events = mutableEvents.asSharedFlow()
 
     fun createChannels(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel(MESSAGES, "Mensagens", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Mensagens diretas de amigos"
@@ -91,7 +90,14 @@ internal object NotificationCenter {
             .setPriority(if (item.type == "message") NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
         if (style != null) builder.setStyle(style).addPerson(sender)
         val notificationId = if (item.type == "message" && item.senderId != null) item.senderId.hashCode() else item.id.hashCode()
-        NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        } catch (_: SecurityException) {
+            return false
+        }
         val updated = (shown + item.id).toList().takeLast(200).toSet()
         prefs.edit().putStringSet(SHOWN, updated).apply()
         return true

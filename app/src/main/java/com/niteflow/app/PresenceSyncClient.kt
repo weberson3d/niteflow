@@ -28,7 +28,19 @@ internal object PresenceSyncClient {
         .build()
     @Volatile private var lastEligiblePlaceIds: List<String> = emptyList()
 
-    data class AnonymousPerson(val id: String, val label: String)
+    data class AnonymousPerson(
+        val id: String,
+        val avatarUrl: String? = null,
+        val gender: String = "unspecified",
+        val relationship: String = "none"
+    ) {
+        val genderLabel: String get() = when (gender) {
+            "male" -> "Homem"
+            "female" -> "Mulher"
+            "other" -> "Outro"
+            else -> "Pessoa"
+        }
+    }
     data class Message(val id: String, val fromMe: Boolean, val body: String, val createdAt: Instant)
     data class Story(
         val id: String,
@@ -43,6 +55,7 @@ internal object PresenceSyncClient {
         val placeId: String? = null,
         val placeName: String? = null,
         val verifiedUntil: Instant? = null,
+        val simulated: Boolean = false,
         val occupants: List<AnonymousPerson> = emptyList(),
         val roomMessages: List<Message> = emptyList(),
         val stories: List<Story> = emptyList()
@@ -62,6 +75,10 @@ internal object PresenceSyncClient {
 
     suspend fun leave(): State = post(JSONObject().put("action", "leave")).toState()
     suspend fun fetchState(): State = post(JSONObject().put("action", "state")).toState()
+    suspend fun startSimulation(placeId: String): State = post(
+        JSONObject().put("action", "start_simulation").put("place_id", placeId)
+    ).toState()
+    suspend fun stopSimulation(): State = post(JSONObject().put("action", "stop_simulation")).toState()
 
     suspend fun fetchPublicStories(placeIds: List<String>): List<Story> = post(
         JSONObject().put("action", "public_stories").put("place_ids", JSONArray(placeIds.distinct().take(200)))
@@ -78,6 +95,18 @@ internal object PresenceSyncClient {
     suspend fun sendDirectMessage(peerId: String, message: String): List<Message> = post(
         JSONObject().put("action", "send_direct").put("peer_id", peerId).put("message", message)
     ).optJSONArray("messages").toMessages()
+
+    suspend fun requestFriend(peerId: String) = post(
+        JSONObject().put("action", "request_friend_peer").put("peer_id", peerId)
+    )
+
+    suspend fun blockPeer(peerId: String) = post(
+        JSONObject().put("action", "block_peer").put("peer_id", peerId)
+    )
+
+    suspend fun reportPeer(peerId: String) = post(
+        JSONObject().put("action", "report_peer").put("peer_id", peerId)
+    )
 
     suspend fun uploadStory(context: Context, uri: Uri, placeId: String): State = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
@@ -126,8 +155,13 @@ internal object PresenceSyncClient {
                 val message = when (error) {
                     "presence_required" -> "Sua presença não está mais válida"
                     "peer_left" -> "A outra pessoa saiu do local"
+                    "blocked" -> "Esta pessoa não está disponível"
+                    "request_exists" -> "A solicitação de amizade já foi enviada"
+                    "already_friends" -> "Vocês já são amigos"
                     "low_accuracy" -> "Aguardando um sinal de GPS mais preciso"
                     "stale_location" -> "Aguardando uma localização atualizada"
+                    "developer_required" -> "Esta conta não está autorizada para simular presença"
+                    "place_not_found" -> "Este lugar não existe mais no catálogo"
                     else -> error.ifBlank { "Falha ao confirmar presença (${response.code})" }
                 }
                 throw IllegalStateException(message)
@@ -140,8 +174,8 @@ internal object PresenceSyncClient {
         val user = FirebaseAuth.getInstance().currentUser ?: error("Usuário não autenticado")
         return suspendCancellableCoroutine { continuation ->
             user.getIdToken(false).addOnCompleteListener { task ->
-                val token = task.result?.token
-                if (task.isSuccessful && token != null) continuation.resume(token)
+                val token = if (task.isSuccessful) task.result?.token else null
+                if (token != null) continuation.resume(token)
                 else continuation.resumeWithException(task.exception ?: IllegalStateException("Token indisponível"))
             }
         }
@@ -153,10 +187,18 @@ internal object PresenceSyncClient {
         placeName = optString("place_name").takeIf { it.isNotBlank() },
         verifiedUntil = optString("verified_until").takeIf { it.isNotBlank() }
             ?.let { runCatching { Instant.parse(it) }.getOrNull() },
+        simulated = optBoolean("simulated", false),
         occupants = optJSONArray("occupants").let { rows ->
             if (rows == null) emptyList() else (0 until rows.length()).mapNotNull { index ->
                 rows.optJSONObject(index)?.let { row ->
-                    row.optString("id").takeIf { it.isNotBlank() }?.let { AnonymousPerson(it, "Pessoa anônima") }
+                    row.optString("id").takeIf { it.isNotBlank() }?.let {
+                        AnonymousPerson(
+                            id = it,
+                            avatarUrl = row.optString("avatar_url").takeIf(String::isNotBlank),
+                            gender = row.optString("gender", "unspecified"),
+                            relationship = row.optString("relationship", "none")
+                        )
+                    }
                 }
             }
         },

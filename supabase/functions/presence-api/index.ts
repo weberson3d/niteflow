@@ -11,7 +11,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   headers: { ...cors, "Content-Type": "application/json" },
 });
 
-async function firebaseUid(req: Request): Promise<string> {
+async function firebaseIdentity(req: Request): Promise<{ uid: string; email: string }> {
   const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) throw new Error("missing_token");
   const response = await fetch(
@@ -25,7 +25,7 @@ async function firebaseUid(req: Request): Promise<string> {
   if (!response.ok) throw new Error("invalid_token");
   const account = (await response.json()).users?.[0];
   if (!account?.localId) throw new Error("invalid_user");
-  return String(account.localId);
+  return { uid: String(account.localId), email: String(account.email || "").trim().toLowerCase() };
 }
 
 function distanceMeters(aLat: number, aLng: number, bLat: number, bLng: number) {
@@ -72,7 +72,8 @@ function publicMessage(row: any, uid: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const uid = await firebaseUid(req);
+    const identity = await firebaseIdentity(req);
+    const uid = identity.uid;
     const db = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -92,14 +93,40 @@ Deno.serve(async (req) => {
       return data;
     };
 
+    const requireDeveloper = async () => {
+      const { data, error } = await db.from("app_developers").select("user_id")
+        .eq("user_id", uid).maybeSingle();
+      if (error) throw error;
+      if (!data && identity.email !== "weberson.v10@gmail.com") throw new Error("developer_required");
+    };
+
     const state = async () => {
       const mine = await activePresence();
       if (!mine) return { present: false, occupants: [], room_messages: [], stories: [] };
       const { data: place } = await db.from("places").select("place_id,name").eq("place_id", mine.place_id).single();
       const { data: people, error: peopleError } = await db.from("verified_place_presence")
-        .select("alias_id").eq("place_id", mine.place_id).neq("user_id", uid).gt("expires_at", nowIso)
+        .select("user_id,alias_id").eq("place_id", mine.place_id).neq("user_id", uid).gt("expires_at", nowIso)
         .order("verified_at", { ascending: true });
       if (peopleError) throw peopleError;
+      const { data: blocks, error: blocksError } = await db.from("user_blocks")
+        .select("blocker_id,blocked_id").or(`blocker_id.eq.${uid},blocked_id.eq.${uid}`);
+      if (blocksError) throw blocksError;
+      const hiddenIds = new Set((blocks || []).map((row: any) => row.blocker_id === uid ? row.blocked_id : row.blocker_id));
+      const visiblePeople = (people || []).filter((person: any) => !hiddenIds.has(person.user_id));
+      const visibleIds = visiblePeople.map((person: any) => person.user_id);
+      const { data: profiles, error: profilesError } = visibleIds.length
+        ? await db.from("social_profiles").select("user_id,avatar_url,gender").in("user_id", visibleIds)
+        : { data: [], error: null };
+      if (profilesError) throw profilesError;
+      const profileById = new Map((profiles || []).map((profile: any) => [profile.user_id, profile]));
+      const { data: friendships } = visibleIds.length
+        ? await db.from("user_friendships").select("friend_id").eq("user_id", uid).in("friend_id", visibleIds)
+        : { data: [] };
+      const friendIds = new Set((friendships || []).map((row: any) => row.friend_id));
+      const { data: pending } = visibleIds.length
+        ? await db.from("friend_requests").select("sender_id,receiver_id,status").eq("sender_id", uid).eq("status", "pending").in("receiver_id", visibleIds)
+        : { data: [] };
+      const outgoingIds = new Set((pending || []).map((row: any) => row.receiver_id));
       const { data: messages, error: messageError } = await db.from("place_chat_messages")
         .select("id,sender_id,body,created_at").eq("place_id", mine.place_id)
         .order("created_at", { ascending: true }).limit(200);
@@ -116,8 +143,17 @@ Deno.serve(async (req) => {
         present: true,
         place_id: mine.place_id,
         place_name: place?.name || "Local",
-        verified_until: mine.expires_at,
-        occupants: (people || []).map((p: any) => ({ id: p.alias_id, label: "Pessoa anônima" })),
+        verified_until: mine.is_simulated ? null : mine.expires_at,
+        simulated: mine.is_simulated === true,
+        occupants: visiblePeople.map((person: any) => {
+          const profile: any = profileById.get(person.user_id) || {};
+          return {
+            id: person.alias_id,
+            avatar_url: profile.avatar_url || null,
+            gender: profile.gender || "unspecified",
+            relationship: friendIds.has(person.user_id) ? "friend" : outgoingIds.has(person.user_id) ? "outgoing" : "none",
+          };
+        }),
         room_messages: (messages || []).map((m: any) => publicMessage(m, uid)),
         stories: publicStories,
       };
@@ -129,6 +165,9 @@ Deno.serve(async (req) => {
     const registerMiss = async (reason: string) => {
       const mine = await activePresence();
       if (!mine) return { ...(await state()), reason };
+      // A simulation is an explicit developer state, not a GPS sample. Only
+      // stop_simulation may remove it.
+      if (mine.is_simulated === true) return await state();
       const misses = Number(mine.outside_misses || 0) + 1;
       if (misses >= 3) {
         await db.from("verified_place_presence").delete().eq("user_id", uid);
@@ -210,7 +249,46 @@ Deno.serve(async (req) => {
       return json(await state());
     }
 
+    if (action === "start_simulation") {
+      await requireDeveloper();
+      const placeId = String(body.place_id || "").trim();
+      const { data: place, error: placeError } = await db.from("places")
+        .select("place_id,name,latitude,longitude").eq("place_id", placeId).maybeSingle();
+      if (placeError) throw placeError;
+      if (!place) return json({ error: "place_not_found" }, 404);
+      const { data: previous } = await db.from("verified_place_presence")
+        .select("place_id,alias_id,verified_at").eq("user_id", uid).maybeSingle();
+      const sameSession = previous?.place_id === place.place_id;
+      const { error: upsertError } = await db.from("verified_place_presence").upsert({
+        user_id: uid,
+        place_id: place.place_id,
+        alias_id: sameSession ? previous.alias_id : crypto.randomUUID(),
+        verified_at: sameSession ? previous.verified_at : nowIso,
+        last_verified_at: nowIso,
+        // PostgreSQL timestamptz supports this value and all normal active
+        // presence queries continue to work without special client access.
+        expires_at: "9999-12-31T23:59:59.999Z",
+        accuracy_m: 0,
+        distance_m: 0,
+        outside_misses: 0,
+        outside_since: null,
+        is_simulated: true,
+      }, { onConflict: "user_id" });
+      if (upsertError) throw upsertError;
+      return json(await state());
+    }
+
+    if (action === "stop_simulation") {
+      await requireDeveloper();
+      const { error } = await db.from("verified_place_presence").delete()
+        .eq("user_id", uid).eq("is_simulated", true);
+      if (error) throw error;
+      return json({ present: false, simulated: false, occupants: [], room_messages: [], stories: [] });
+    }
+
     if (action === "verify") {
+      const existing = await activePresence();
+      if (existing?.is_simulated === true) return json(await state());
       const lat = Number(body.latitude);
       const lng = Number(body.longitude);
       const accuracy = Number(body.accuracy_m);
@@ -256,6 +334,7 @@ Deno.serve(async (req) => {
         distance_m: nearest.distance,
         outside_misses: 0,
         outside_since: null,
+        is_simulated: false,
       };
       if (previous?.place_id !== nearest.place_id || new Date(previous.expires_at) <= now) {
         row.alias_id = crypto.randomUUID();
@@ -273,8 +352,11 @@ Deno.serve(async (req) => {
     }
 
     if (action === "leave") {
-      await db.from("verified_place_presence").delete().eq("user_id", uid);
-      return json({ present: false, occupants: [], room_messages: [] });
+      // Closing the app or disabling background GPS must not silently cancel
+      // an explicit developer simulation.
+      await db.from("verified_place_presence").delete()
+        .eq("user_id", uid).eq("is_simulated", false);
+      return json(await state());
     }
 
     if (action === "send_room") {
@@ -287,13 +369,58 @@ Deno.serve(async (req) => {
       return json(await state(), 201);
     }
 
-    if (action === "direct_messages" || action === "send_direct") {
+    if (["direct_messages", "send_direct", "request_friend_peer", "block_peer", "report_peer"].includes(action)) {
       const mine = await activePresence();
       if (!mine) return json({ error: "presence_required" }, 403);
       const peerAlias = String(body.peer_id || "");
       const { data: peer } = await db.from("verified_place_presence").select("user_id")
         .eq("alias_id", peerAlias).eq("place_id", mine.place_id).gt("expires_at", nowIso).maybeSingle();
       if (!peer) return json({ error: "peer_left" }, 403);
+      const { data: blocked } = await db.from("user_blocks").select("blocker_id")
+        .or(`and(blocker_id.eq.${uid},blocked_id.eq.${peer.user_id}),and(blocker_id.eq.${peer.user_id},blocked_id.eq.${uid})`).maybeSingle();
+      if (blocked) return json({ error: "blocked" }, 403);
+
+      if (action === "report_peer") {
+        const { error: reportError } = await db.from("content_reports").insert({
+          reporter_id: uid,
+          reported_user_id: peer.user_id,
+          content_type: "user",
+          reason: "Usuário anônimo denunciado durante presença em local",
+        });
+        if (reportError) throw reportError;
+        return json({ ok: true }, 201);
+      }
+
+      if (action === "block_peer") {
+        const { error: blockError } = await db.from("user_blocks").upsert({ blocker_id: uid, blocked_id: peer.user_id });
+        if (blockError) throw blockError;
+        await db.from("user_friendships").delete()
+          .or(`and(user_id.eq.${uid},friend_id.eq.${peer.user_id}),and(user_id.eq.${peer.user_id},friend_id.eq.${uid})`);
+        await db.from("friend_requests").update({ status: "cancelled", responded_at: nowIso }).eq("status", "pending")
+          .or(`and(sender_id.eq.${uid},receiver_id.eq.${peer.user_id}),and(sender_id.eq.${peer.user_id},receiver_id.eq.${uid})`);
+        await db.from("anonymous_direct_messages").delete()
+          .or(`and(sender_id.eq.${uid},recipient_id.eq.${peer.user_id}),and(sender_id.eq.${peer.user_id},recipient_id.eq.${uid})`);
+        return json({ ok: true });
+      }
+
+      if (action === "request_friend_peer") {
+        const { data: already } = await db.from("user_friendships").select("friend_id")
+          .eq("user_id", uid).eq("friend_id", peer.user_id).maybeSingle();
+        if (already) return json({ error: "already_friends" }, 409);
+        const { data: request, error: requestError } = await db.from("friend_requests")
+          .insert({ sender_id: uid, receiver_id: peer.user_id }).select("id").single();
+        if (requestError) return json({ error: requestError.code === "23505" ? "request_exists" : requestError.message }, requestError.code === "23505" ? 409 : 400);
+        await db.from("app_notifications").insert({
+          recipient_id: peer.user_id,
+          type: "friend_request",
+          title: "Nova solicitação de amizade",
+          body: "Uma pessoa que você encontrou quer adicionar você.",
+          data: { sender_id: uid, request_id: request.id },
+          dedupe_key: `anonymous-friend-request:${request.id}`,
+        });
+        return json({ ok: true }, 201);
+      }
+
       if (action === "send_direct") {
         const text = String(body.message || "").trim().slice(0, 1000);
         if (!text) return json({ error: "empty_message" }, 400);
@@ -303,7 +430,7 @@ Deno.serve(async (req) => {
         if (error) throw error;
       }
       const { data: messages, error } = await db.from("anonymous_direct_messages")
-        .select("id,sender_id,body,created_at").eq("place_id", mine.place_id)
+        .select("id,sender_id,body,created_at").gt("expires_at", nowIso)
         .or(`and(sender_id.eq.${uid},recipient_id.eq.${peer.user_id}),and(sender_id.eq.${peer.user_id},recipient_id.eq.${uid})`)
         .order("created_at", { ascending: true }).limit(200);
       if (error) throw error;
@@ -314,6 +441,9 @@ Deno.serve(async (req) => {
     return json({ error: "unknown_action" }, 400);
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown_error";
-    return json({ error: message }, message.includes("token") || message === "invalid_user" ? 401 : 500);
+    const status = message.includes("token") || message === "invalid_user"
+      ? 401
+      : message === "developer_required" ? 403 : 500;
+    return json({ error: message }, status);
   }
 });

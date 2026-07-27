@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationManager
 import android.os.Looper
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -15,8 +17,6 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -28,33 +28,18 @@ import kotlin.coroutines.resume
  * nativo porque agrega GPS + Wi-Fi + celular para melhor precisão por menos bateria —
  * padrão da indústria em 2026.
  *
- * O intervalo de ~30s com [Priority.PRIORITY_BALANCED_POWER_ACCURACY] é um bom tradeoff
- * para um app social noturno: precisão suficiente para saber o que está "perto" sem
- * consumir bateria excessiva.
- *
- * **Arquitetura de source-of-truth única**: O [LocationForegroundService] é o único
- * que registra `requestLocationUpdates` no FusedLocationClient. Ele emite cada novo
- * fix para [locationState]. A UI do Compose observa esse StateFlow. Isso evita
- * callbacks duplicados quando o app está em foreground e o service em background.
+ * O intervalo padrão é 30s com distância mínima de 25m, somente enquanto a Activity
+ * está visível. Isso evita rastreamento contínuo e notificação persistente.
  */
 object LocationClient {
 
     private lateinit var fusedClient: FusedLocationProviderClient
-
-    /** Fonte única da localização atual. Alimentado pelo [LocationForegroundService]. */
-    private val _locationState = MutableStateFlow<android.location.Location?>(null)
-    val locationState: StateFlow<android.location.Location?> = _locationState
 
     /** Deve ser chamado uma vez na inicialização do app (ex.: em Application/Activity). */
     fun init(context: Context) {
         if (!::fusedClient.isInitialized) {
             fusedClient = LocationServices.getFusedLocationProviderClient(context.applicationContext)
         }
-    }
-
-    /** Apenas o service deve chamar este método para emitir um novo fix. */
-    fun emitLocation(location: android.location.Location) {
-        _locationState.value = location
     }
 
     /** Se a permissão de localização (fine ou coarse) já foi concedida. */
@@ -68,14 +53,24 @@ object LocationClient {
         return fine || coarse
     }
 
-    fun hasBackgroundLocationPermission(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(
-            context, Manifest.permission.ACCESS_BACKGROUND_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
+    /** Informa se a chave global de localização do aparelho está ligada. */
+    fun isDeviceLocationEnabled(context: Context): Boolean {
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return false
+        return runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                manager.isLocationEnabled
+            } else {
+                manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }
+        }.getOrDefault(false)
+    }
 
     /**
-     * Single-shot da localização atual. Retorna null se indisponível.
-     * Usa [Priority.PRIORITY_BALANCED_POWER_ACCURACY] — precisa da permissão de localização.
+     * Single-shot da localização atual. Quando ainda não há um fix novo (situação
+     * frequente logo após a instalação), usa a última posição conhecida enquanto
+     * o fluxo contínuo obtém a posição real.
      */
     @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(context: Context): Location? {
@@ -83,10 +78,18 @@ object LocationClient {
         init(context)
         return suspendCancellableCoroutine { cont ->
             fusedClient.getCurrentLocation(
-                Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                Priority.PRIORITY_HIGH_ACCURACY,
                 null
             ).addOnCompleteListener { task ->
-                if (cont.isActive) cont.resume(task.result)
+                val current = task.result
+                if (current != null) {
+                    if (cont.isActive) cont.resume(current)
+                    return@addOnCompleteListener
+                }
+                Log.w("LocationClient", "Sem fix atual; tentando última localização conhecida", task.exception)
+                fusedClient.lastLocation.addOnCompleteListener { lastTask ->
+                    if (cont.isActive) cont.resume(lastTask.result)
+                }
             }
         }
     }
@@ -95,20 +98,24 @@ object LocationClient {
      * Fluxo contínuo de atualizações de localização.
      *
      * Intervalo de 30s, mínimo de 15s entre updates. Emite cada nova [Location].
-     * Cancelar a coleta do flow remove automaticamente o callback (foreground service
-     * é quem mantém a coleta viva em background).
+     * Cancelar a coleta do flow remove automaticamente o callback.
      */
     @SuppressLint("MissingPermission")
-    fun locationUpdates(context: Context): Flow<Location> = callbackFlow {
+    fun locationUpdates(
+        context: Context,
+        intervalMillis: Long = 30_000L,
+        minDistanceMeters: Float = 25f
+    ): Flow<Location> = callbackFlow {
         if (!hasLocationPermission(context)) {
             close(); return@callbackFlow
         }
         init(context)
         val request = LocationRequest.Builder(
             Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-            30_000L
+            intervalMillis
         ).apply {
-            setMinUpdateIntervalMillis(15_000L)
+            setMinUpdateIntervalMillis((intervalMillis / 2).coerceAtLeast(15_000L))
+            setMinUpdateDistanceMeters(minDistanceMeters)
             setWaitForAccurateLocation(false)
         }.build()
 

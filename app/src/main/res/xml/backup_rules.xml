@@ -6,8 +6,8 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="niteflow_location.xml"/>
+    <exclude domain="sharedpref" path="profile.xml"/>
+    <exclude domain="sharedpref" path="notification_delivery.xml"/>
+    <exclude domain="sharedpref" path="notification_permission.xml"/>
 </full-backup-content>

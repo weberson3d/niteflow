@@ -49,4 +49,55 @@ class ExampleUnitTest {
             OutscraperClient.localizedQuery(place)
         )
     }
+
+    @Test
+    fun catalogRefresh_preservesValidatedLiveMovementUntilRevalidation() {
+        val live = Place(
+            id = 1,
+            name = "Rancho Gastrobar",
+            category = "Bar",
+            reviews = 100,
+            rating = 4.5,
+            distance = "1 km",
+            occupancyPct = 35,
+            closesAt = "Aberto",
+            stories = 0,
+            placeId = "rancho",
+            liveMovementAvailable = true,
+            liveMovementLabel = "Em tempo real: não muito movimentado",
+            liveMovementFetchedAt = java.time.Instant.parse("2026-07-27T01:32:06Z")
+        )
+        val refreshedCatalog = live.copy(
+            occupancyPct = 0,
+            liveMovementAvailable = false,
+            liveMovementLabel = null,
+            liveMovementFetchedAt = null
+        )
+
+        val merged = mergeCatalogRuntimeState(listOf(refreshedCatalog), listOf(live)).single()
+
+        assertTrue(merged.liveMovementAvailable)
+        assertEquals(35, merged.occupancyPct)
+        assertEquals("Em tempo real: não muito movimentado", merged.liveMovementLabel)
+    }
+
+    @Test
+    fun liveCard_usesProviderLabelInsteadOfInventingBandName() {
+        val rancho = Place(
+            id = 1,
+            name = "Rancho Gastrobar",
+            category = "Bar",
+            reviews = 100,
+            rating = 4.5,
+            distance = "1 km",
+            occupancyPct = 35,
+            closesAt = "Aberto",
+            stories = 0,
+            placeId = "rancho",
+            liveMovementAvailable = true,
+            liveMovementLabel = "Em tempo real: não muito movimentado"
+        )
+
+        assertEquals("Não muito movimentado", liveMovementStatusName(rancho))
+    }
 }

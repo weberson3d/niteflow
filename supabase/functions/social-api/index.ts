@@ -154,7 +154,9 @@ Deno.serve(async (req) => {
       const displayName = String(body.display_name || auth.name).trim().slice(0, 80) || auth.name;
       const bio = String(body.bio || "").trim().slice(0, 160);
       const avatar = body.avatar_url ? String(body.avatar_url).slice(0, 1000) : auth.picture;
-      const { data, error } = await db.from("social_profiles").update({ display_name: displayName, bio, avatar_url: avatar, last_seen_at: now, updated_at: now }).eq("user_id", auth.uid).select().single();
+      const requestedGender = String(body.gender || "unspecified");
+      const gender = ["male", "female", "other", "unspecified"].includes(requestedGender) ? requestedGender : "unspecified";
+      const { data, error } = await db.from("social_profiles").update({ display_name: displayName, bio, avatar_url: avatar, gender, last_seen_at: now, updated_at: now }).eq("user_id", auth.uid).select().single();
       if (error) throw error;
       return json({ profile: data });
     }
@@ -167,6 +169,24 @@ Deno.serve(async (req) => {
         .eq("recipient_id", auth.uid).is("read_at", null);
       if (error) throw error;
       return json({ ok: true });
+    }
+    if (action === "report") {
+      const contentType = String(body.content_type || "user");
+      const contentId = body.content_id ? String(body.content_id).slice(0, 120) : null;
+      const reason = String(body.reason || "").trim().slice(0, 500);
+      if (!reason || reason.length < 3) return json({ error: "invalid_report" }, 400);
+      if (!["user", "message", "story", "event"].includes(contentType)) return json({ error: "invalid_report" }, 400);
+      if (contentType === "user" && (!target || target === auth.uid)) return json({ error: "invalid_target" }, 400);
+      if (contentType !== "user" && !contentId) return json({ error: "invalid_report" }, 400);
+      const { error } = await db.from("content_reports").insert({
+        reporter_id: auth.uid,
+        reported_user_id: target || null,
+        content_type: contentType,
+        content_id: contentId,
+        reason,
+      });
+      if (error) throw error;
+      return json({ ok: true }, 201);
     }
     if (!target || target === auth.uid) return json({ error: "invalid_target" }, 400);
     const { data: blocked } = await db.from("user_blocks").select("blocker_id").or(`and(blocker_id.eq.${auth.uid},blocked_id.eq.${target}),and(blocker_id.eq.${target},blocked_id.eq.${auth.uid})`).maybeSingle();
@@ -198,6 +218,24 @@ Deno.serve(async (req) => {
           { user_id: target, friend_id: auth.uid, accepted_at: now, created_at: now },
         ]);
         if (error) throw error;
+        const { data: anonymousMessages, error: anonymousError } = await db.from("anonymous_direct_messages")
+          .select("id,sender_id,recipient_id,body,created_at")
+          .or(`and(sender_id.eq.${auth.uid},recipient_id.eq.${target}),and(sender_id.eq.${target},recipient_id.eq.${auth.uid})`);
+        if (anonymousError) throw anonymousError;
+        if ((anonymousMessages || []).length) {
+          const { error: migrationError } = await db.from("friend_messages").upsert(
+            anonymousMessages!.map((message: any) => ({
+              sender_id: message.sender_id,
+              recipient_id: message.recipient_id,
+              body: message.body,
+              created_at: message.created_at,
+              source_anonymous_id: message.id,
+            })),
+            { onConflict: "source_anonymous_id", ignoreDuplicates: true },
+          );
+          if (migrationError) throw migrationError;
+          await db.from("anonymous_direct_messages").delete().in("id", anonymousMessages!.map((message: any) => message.id));
+        }
         await notify(db, target, "friend_accepted", "Solicitação aceita", `${auth.name} aceitou sua amizade.`, { sender_id: auth.uid }, `friend-accepted:${requestId}`);
       }
       return json({ ok: true });

@@ -5,8 +5,13 @@ import android.content.pm.PackageManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.BitmapDrawable
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
@@ -14,6 +19,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -36,12 +43,18 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -51,15 +64,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,8 +94,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +114,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -100,7 +123,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
@@ -110,11 +135,15 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import coil3.ImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.niteflow.app.ui.theme.CardBorder
 import com.niteflow.app.ui.theme.LiveHigh
@@ -122,10 +151,24 @@ import com.niteflow.app.ui.theme.LiveLow
 import com.niteflow.app.ui.theme.LiveMedium
 import com.niteflow.app.ui.theme.NiteflowAccent
 import com.niteflow.app.ui.theme.NiteflowBackground
+import com.niteflow.app.ui.theme.NiteflowDanger
+import com.niteflow.app.ui.theme.NiteflowDivider
+import com.niteflow.app.ui.theme.NiteflowElevated
+import com.niteflow.app.ui.theme.NiteflowEmptyState
+import com.niteflow.app.ui.theme.NiteflowIconAction
+import com.niteflow.app.ui.theme.NiteflowRadii
+import com.niteflow.app.ui.theme.NiteflowScreenHeader
+import com.niteflow.app.ui.theme.NiteflowSearchField
+import com.niteflow.app.ui.theme.NiteflowSegment
+import com.niteflow.app.ui.theme.NiteflowSpacing
+import com.niteflow.app.ui.theme.NiteflowSuccess
 import com.niteflow.app.ui.theme.NiteflowSurface
 import com.niteflow.app.ui.theme.NiteflowSurfaceAlt
 import com.niteflow.app.ui.theme.NiteflowTheme
 import com.niteflow.app.ui.theme.NiteflowTextMuted
+import com.niteflow.app.ui.theme.NiteflowTextPrimary
+import com.niteflow.app.ui.theme.NiteflowTextSecondary
+import com.niteflow.app.ui.theme.NiteflowWarning
 import com.niteflow.app.ui.theme.PresenceBlue
 import com.niteflow.app.ui.theme.RatingGold
 import com.niteflow.app.ui.theme.TabInactive
@@ -140,18 +183,26 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Duration
+import kotlinx.coroutines.delay
 import java.time.temporal.ChronoUnit
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 import android.graphics.drawable.GradientDrawable
+import okio.Path.Companion.toOkioPath
 
 class MainActivity : ComponentActivity() {
     private var pendingNotificationTarget by mutableStateOf<NotificationTarget?>(null)
@@ -213,7 +264,10 @@ class MainActivity : ComponentActivity() {
                         authenticatedUser = authenticatedUser,
                         notificationTarget = pendingNotificationTarget,
                         onNotificationTargetConsumed = { pendingNotificationTarget = null },
-                        onSignOut = { firebaseAuth?.signOut() }
+                        onSignOut = {
+                            lifecycleScope.launch { runCatching { PresenceSyncClient.leave() } }
+                            firebaseAuth?.signOut()
+                        }
                     )
                     if (notificationPromptVisible) {
                         AlertDialog(
@@ -227,7 +281,9 @@ class MainActivity : ComponentActivity() {
                                 TextButton(onClick = {
                                     context.getSharedPreferences("notification_permission", MODE_PRIVATE).edit().putBoolean("asked", true).apply()
                                     notificationPromptVisible = false
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
                                 }) { Text("Ativar") }
                             },
                             dismissButton = {
@@ -272,6 +328,7 @@ private enum class RootScreen(val label: String) {
     Events("Eventos"),
     Friends("Amigos"),
     Profile("Perfil"),
+    Settings("Configurações"),
     Developer("Dev")
 }
 
@@ -279,6 +336,7 @@ private enum class MapListMode { Map, List }
 private enum class SocialTab { Conversations, Friends, Requests }
 
 private const val OWN_STORIES_KEY = "__own_stories__"
+private const val DEVELOPER_LOCATION_PROVIDER = "niteflow_developer"
 
 internal data class Place(
     val id: Int,
@@ -303,6 +361,34 @@ internal data class Place(
     val searchAddress: String? = null,
     val popularTimes: Map<Int, List<PopularTimePoint>> = emptyMap()
 )
+
+/**
+ * Atualizações de catálogo trazem dados estruturais, não uma nova leitura ao
+ * vivo. Preserva o estado já validado enquanto o cache do Supabase é reaplicado,
+ * evitando que a faixa ao vivo pisque ou desapareça durante o mapeamento.
+ */
+internal fun mergeCatalogRuntimeState(fresh: List<Place>, current: List<Place>): List<Place> {
+    val currentById = current.associateBy { it.placeId }
+    return fresh.map { place ->
+        val previous = currentById[place.placeId] ?: return@map place
+        place.copy(
+            occupancyPct = if (previous.liveMovementAvailable) previous.occupancyPct else place.occupancyPct,
+            isOpenNow = if (previous.liveMovementAvailable) previous.isOpenNow else place.isOpenNow,
+            liveMovementAvailable = previous.liveMovementAvailable,
+            liveMovementLabel = previous.liveMovementLabel,
+            liveMovementFetchedAt = previous.liveMovementFetchedAt,
+            popularTimes = previous.popularTimes.ifEmpty { place.popularTimes }
+        )
+    }
+}
+
+private fun developerLocationAt(place: Place) = android.location.Location(DEVELOPER_LOCATION_PROVIDER).apply {
+    latitude = place.latitude
+    longitude = place.longitude
+    accuracy = 5f
+    time = System.currentTimeMillis()
+    elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
+}
 
 internal data class PopularTimePoint(val hour: Int, val percentage: Int)
 
@@ -360,7 +446,8 @@ private data class NotificationItem(
     val read: Boolean,
     val remoteId: String = "",
     val remotePlaceId: String? = null,
-    val remoteSenderId: String? = null
+    val remoteSenderId: String? = null,
+    val createdAt: java.time.Instant? = null
 )
 
 private data class ChatMessage(
@@ -370,14 +457,8 @@ private data class ChatMessage(
     val text: String,
     val time: String,
     val read: Boolean = false,
-    val createdAt: java.time.Instant = java.time.Instant.now()
-)
-
-private data class BubbleNode(
-    val place: Place,
-    val x: Float,
-    val y: Float,
-    val diameter: Float
+    val createdAt: java.time.Instant = java.time.Instant.now(),
+    val remoteId: String = ""
 )
 
 private data class PinNode(
@@ -389,15 +470,44 @@ private data class PinNode(
 @Composable
 private fun rememberNiteflowImageLoader(): ImageLoader {
     val context = LocalContext.current
-    return remember {
-        ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory()) }
-            .build()
+    return remember(context.applicationContext) { NiteflowImageLoader.get(context) }
+}
+
+private object NiteflowImageLoader {
+    @Volatile private var instance: ImageLoader? = null
+
+    fun get(context: android.content.Context): ImageLoader {
+        instance?.let { return it }
+        return synchronized(this) {
+            instance ?: run {
+                val app = context.applicationContext
+                ImageLoader.Builder(app)
+                    .components { add(OkHttpNetworkFetcherFactory()) }
+                    .memoryCache {
+                        MemoryCache.Builder()
+                            .maxSizePercent(app, 0.15)
+                            .build()
+                    }
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(app.cacheDir.resolve("niteflow_images").toOkioPath())
+                            .maxSizeBytes(150L * 1024L * 1024L)
+                            .build()
+                    }
+                    .build()
+                    .also { instance = it }
+            }
+        }
     }
 }
 
 private val currentUserId = 0
-private data class AppUserProfile(val name: String = "Você", val bio: String = "Explorando a cidade", val photoUri: String? = null)
+private data class AppUserProfile(
+    val name: String = "Você",
+    val bio: String = "Explorando a cidade",
+    val photoUri: String? = null,
+    val gender: String = "unspecified"
+)
 private data class AuthenticatedUser(
     val uid: String,
     val displayName: String,
@@ -427,9 +537,18 @@ private fun NearbyPlacesCloneApp(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = context as ComponentActivity
     val scope = rememberCoroutineScope()
+    // Em produção o painel administrativo fica disponível apenas para a conta
+    // autorizada; builds de teste não o expõem automaticamente.
+    val hasDeveloperAccess = authenticatedUser.email
+        ?.trim()
+        ?.equals("weberson.v10@gmail.com", ignoreCase = true) == true
     LocationClient.init(context)
     var screen by remember { mutableStateOf(RootScreen.Home) }
+    LaunchedEffect(screen, hasDeveloperAccess) {
+        if (screen == RootScreen.Developer && !hasDeveloperAccess) screen = RootScreen.Profile
+    }
     // O mapa é a tela inicial; a lista continua disponível pelo seletor inferior.
     var homeMode by remember { mutableStateOf(MapListMode.Map) }
     var eventMode by remember { mutableStateOf(MapListMode.Map) }
@@ -467,10 +586,18 @@ private fun NearbyPlacesCloneApp(
     var chatDraft by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf<NotificationItem?>(null) }
 
-    // Localização real do usuário (null até o primeiro fix do GPS).
-    var userLocation by remember { mutableStateOf<android.location.Location?>(null) }
-    var lastAreaMappingKey by remember { mutableStateOf<String?>(null) }
-    var lastMappedLocation by remember { mutableStateOf<android.location.Location?>(null) }
+    // A última posição recente preenche a interface enquanto chega um novo fix.
+    // Ela não concede presença nem acesso aos recursos exclusivos do local.
+    val initialLocation = remember { LocationPreferences.loadRecentLocation(context) }
+    var userLocation by remember {
+        mutableStateOf<android.location.Location?>(initialLocation)
+    }
+    // A posição persistida só evita uma tela vazia. Ela não representa a
+    // localização desta sessão e nunca autoriza consultas a provedores.
+    var hasCurrentLocationFix by remember { mutableStateOf(false) }
+    var developerMockPlace by remember { mutableStateOf<Place?>(null) }
+    var lastCatalogCenter by remember { mutableStateOf<android.location.Location?>(null) }
+    val areaMappingStatus by AreaMappingCoordinator.status.collectAsState()
 
     // Presenças do backend: device_id -> Presence
     var presenceState by remember { mutableStateOf(PresenceSyncClient.State(present = false)) }
@@ -485,8 +612,11 @@ private fun NearbyPlacesCloneApp(
     var areaStats by remember { mutableStateOf<List<SupabaseClient.AreaStat>>(emptyList()) }
     var liveMovementStats by remember { mutableStateOf<SupabaseClient.LiveMovementStats?>(null) }
     var apiCallStats by remember { mutableStateOf<SupabaseClient.ApiCallStats?>(null) }
+    var recentOutscraperPlaces by remember { mutableStateOf<List<DeveloperClient.OutscraperPlaceHistory>>(emptyList()) }
     var deadZonePlaceIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isLoadingStats by remember { mutableStateOf(false) }
+    var devStatsError by remember { mutableStateOf<String?>(null) }
+    var isUpdatingOutscraper by remember { mutableStateOf(false) }
 
     val notifications = remember { mutableStateListOf<NotificationItem>() }
     val events = remember { mutableStateListOf<EventItem>() }
@@ -500,21 +630,37 @@ private fun NearbyPlacesCloneApp(
             placeId = place?.id ?: -1,
             title = title,
             body = body,
-            time = "agora",
+            time = relativeEventTime(createdAt),
             read = read,
             remoteId = id,
             remotePlaceId = placeId,
-            remoteSenderId = senderId
+            remoteSenderId = senderId,
+            createdAt = createdAt
         )
     }
     var isLoadingPlaces by remember { mutableStateOf(true) }
     var isRefreshingLive by remember { mutableStateOf(false) }
+    var liveRefreshPending by remember { mutableStateOf(false) }
+    var liveRefreshPendingForce by remember { mutableStateOf(false) }
     var lastLiveRefreshAt by remember { mutableStateOf<java.time.Instant?>(null) }
     val profilePrefs = remember(authenticatedUser.uid) {
         context.getSharedPreferences("niteflow_profile_${authenticatedUser.uid}", android.content.Context.MODE_PRIVATE)
     }
     val favoritePrefs = remember(authenticatedUser.uid) {
         context.getSharedPreferences("niteflow_favorites_${authenticatedUser.uid}", android.content.Context.MODE_PRIVATE)
+    }
+    val developerPrefs = remember {
+        context.getSharedPreferences("niteflow_developer", android.content.Context.MODE_PRIVATE)
+    }
+    var outscraperCallsEnabled by remember(authenticatedUser.uid) {
+        OutscraperClient.setCallsEnabled(false)
+        mutableStateOf(false)
+    }
+    LaunchedEffect(authenticatedUser.uid) {
+        val enabled = OutscraperClient.syncCallsEnabled()
+        outscraperCallsEnabled = enabled
+        developerPrefs.edit().putBoolean("outscraper_calls_enabled", enabled).apply()
+        if (enabled) lastLiveRefreshAt = null
     }
     var favoritePlaceIds by remember(authenticatedUser.uid) {
         mutableStateOf(favoritePrefs.getStringSet("place_ids", emptySet()).orEmpty().toSet())
@@ -525,7 +671,8 @@ private fun NearbyPlacesCloneApp(
                 ?.takeIf { it.isNotBlank() } ?: authenticatedUser.displayName,
             bio = profilePrefs.getString("bio", "Explorando a cidade") ?: "Explorando a cidade",
             photoUri = profilePrefs.getString("photo_uri", authenticatedUser.photoUrl)
-                ?: authenticatedUser.photoUrl
+                ?: authenticatedUser.photoUrl,
+            gender = profilePrefs.getString("gender", "unspecified") ?: "unspecified"
         ))
     }
     val friends = socialState?.friends.orEmpty().map { it.toFriend() }
@@ -535,9 +682,9 @@ private fun NearbyPlacesCloneApp(
     fun saveUserProfile(profile: AppUserProfile) {
         userProfile = profile
         profilePrefs.edit().putString("name", profile.name).putString("bio", profile.bio)
-            .putString("photo_uri", profile.photoUri).apply()
+            .putString("photo_uri", profile.photoUri).putString("gender", profile.gender).apply()
         scope.launch {
-            runCatching { SocialRepository.syncProfile(profile.name, profile.bio, profile.photoUri) }
+            runCatching { SocialRepository.syncProfile(profile.name, profile.bio, profile.photoUri, profile.gender) }
             runCatching { socialState = SocialRepository.fetchState() }
         }
     }
@@ -560,6 +707,28 @@ private fun NearbyPlacesCloneApp(
         }
     }
 
+    fun reportContent(contentType: String, contentId: String) {
+        scope.launch {
+            runCatching {
+                SocialRepository.reportContent(
+                    contentType = contentType,
+                    contentId = contentId,
+                    reason = "Conteúdo denunciado pelo usuário no aplicativo"
+                )
+            }
+                .onSuccess {
+                    socialMessage = "Denúncia enviada para análise"
+                    eventMessage = "Denúncia enviada para análise"
+                    presenceMessage = "Denúncia enviada para análise"
+                }
+                .onFailure {
+                    socialMessage = it.message ?: "Não foi possível enviar a denúncia"
+                    eventMessage = socialMessage
+                    presenceMessage = socialMessage
+                }
+        }
+    }
+
     suspend fun loadFriendMessages(friend: Friend, older: Boolean = false) {
         val target = friendChats.getOrPut(friend.id) { mutableStateListOf() }
         val before = if (older) target.firstOrNull()?.createdAt else null
@@ -572,7 +741,8 @@ private fun NearbyPlacesCloneApp(
                 text = message.body,
                 time = formatMessageTime(message.createdAt),
                 read = message.readAt != null,
-                createdAt = message.createdAt
+                createdAt = message.createdAt,
+                remoteId = message.id
             )
         }
         if (older) target.addAll(0, mapped.filterNot { message -> target.any { it.id == message.id } })
@@ -585,7 +755,7 @@ private fun NearbyPlacesCloneApp(
     }
 
     LaunchedEffect(authenticatedUser.uid) {
-        runCatching { SocialRepository.syncProfile(userProfile.name, userProfile.bio, userProfile.photoUri) }
+        runCatching { SocialRepository.syncProfile(userProfile.name, userProfile.bio, userProfile.photoUri, userProfile.gender) }
         refreshSocial()
         while (true) {
             kotlinx.coroutines.delay(60_000L)
@@ -672,17 +842,35 @@ private fun NearbyPlacesCloneApp(
     }
 
     suspend fun refreshSelectedLiveMovement(force: Boolean = false) {
-        if (isRefreshingLive) return
+        if (places.isEmpty()) return
+        if (isRefreshingLive) {
+            // Uma troca de catálogo pode terminar enquanto a leitura anterior
+            // ainda está em voo. Guarda uma nova rodada em vez de perdê-la.
+            liveRefreshPending = true
+            liveRefreshPendingForce = liveRefreshPendingForce || force
+            return
+        }
         val now = java.time.Instant.now()
-        if (!force && lastLiveRefreshAt?.let { java.time.Duration.between(it, now).toMinutes() < 5 } == true) return
+        val canProbeProvider = hasCurrentLocationFix && userLocation != null && lastCatalogCenter != null
+        val providerWindowOpen = force ||
+            lastLiveRefreshAt?.let { java.time.Duration.between(it, now).toMinutes() >= 5 } != false
+        var wasCancelled = false
         isRefreshingLive = true
         try {
-            val visible = eligibleNearbyPlaces(places.toList(), userLocation)
-            SupabaseClient.clearExpiredLiveCache()
-            val probeMetadata = SupabaseClient.fetchLiveProbeMetadata(visible)
-            val selected = selectLiveCandidates(visible, probeMetadata)
-            val cached = SupabaseClient.fetchCachedLiveMovement(visible)
-            val refreshed = if (selected.isEmpty()) emptyMap() else SupabaseClient.refreshLiveMovement(selected)
+            // O cache válido do Supabase pode ser aplicado imediatamente ao
+            // catálogo exibido. Isso não chama a Outscraper e evita esconder
+            // leituras ao vivo enquanto o GPS ou a atualização regional ainda
+            // estão em andamento.
+            val cached = SupabaseClient.fetchCachedLiveMovement(places.toList())
+            val refreshed = if (canProbeProvider && providerWindowOpen) {
+                val visible = eligibleNearbyPlaces(places.toList(), userLocation)
+                val probeMetadata = SupabaseClient.fetchLiveProbeMetadata(visible)
+                val selected = selectLiveCandidates(visible, probeMetadata)
+                if (!outscraperCallsEnabled || selected.isEmpty()) emptyMap()
+                else SupabaseClient.refreshLiveMovement(selected)
+            } else {
+                emptyMap()
+            }
             val live = cached + refreshed
             live.forEach { (placeId, status) ->
                 val normal = status.historicalPercent ?: return@forEach
@@ -710,28 +898,61 @@ private fun NearbyPlacesCloneApp(
                 places.clear()
                 places.addAll(updated)
             }
-            lastLiveRefreshAt = now
+            if (canProbeProvider && providerWindowOpen) lastLiveRefreshAt = now
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            wasCancelled = true
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.e("LiveMovement", "Falha ao atualizar movimentação ao vivo", error)
         } finally {
+            val serverAllowsCalls = OutscraperClient.areCallsEnabled()
+            if (outscraperCallsEnabled != serverAllowsCalls) {
+                outscraperCallsEnabled = serverAllowsCalls
+                developerPrefs.edit().putBoolean("outscraper_calls_enabled", serverAllowsCalls).apply()
+            }
             isRefreshingLive = false
+            if (wasCancelled) {
+                liveRefreshPending = false
+                liveRefreshPendingForce = false
+            } else if (liveRefreshPending) {
+                val pendingForce = liveRefreshPendingForce
+                liveRefreshPending = false
+                liveRefreshPendingForce = false
+                refreshSelectedLiveMovement(force = pendingForce)
+            }
         }
     }
 
-    suspend fun mapCurrentAreaAndRefresh(loc: android.location.Location, forceRefreshCheck: Boolean = false) {
-        val areaKey = AreaGrid.cellFor(loc.latitude, loc.longitude).key
-        val movedEnough = lastMappedLocation?.let {
-            DistanceUtils.haversineMeters(it.latitude, it.longitude, loc.latitude, loc.longitude) >= 1000.0
-        } ?: true
-        if (!forceRefreshCheck && areaKey == lastAreaMappingKey && !movedEnough) return
-        lastAreaMappingKey = areaKey
-        lastMappedLocation = loc
-        try {
-            PlaceAreaMapper.ensureAreaMapped(loc)
-            val refreshed = SupabaseClient.fetchPlaces()
-            places.clear()
-            places.addAll(refreshed)
-            recalcDistances(places, loc)
-        } catch (_: Exception) {
-            // Uma falha não apaga os lugares já carregados do Supabase.
+    // Se a localização e o catálogo chegarem antes da confirmação do servidor,
+    // a rodada é retomada assim que o controle global for sincronizado.
+    LaunchedEffect(outscraperCallsEnabled, hasCurrentLocationFix, lastCatalogCenter) {
+        if (outscraperCallsEnabled && hasCurrentLocationFix && lastCatalogCenter != null) {
+            refreshSelectedLiveMovement()
+        }
+    }
+
+    // O coordenador vive fora da composição. Trocar de tela não cancela a
+    // busca; a UI apenas observa a conclusão e recarrega o catálogo.
+    LaunchedEffect((areaMappingStatus as? AreaMappingCoordinator.Status.Completed)?.completionId) {
+        val completed = areaMappingStatus as? AreaMappingCoordinator.Status.Completed
+            ?: return@LaunchedEffect
+        val location = userLocation ?: return@LaunchedEffect
+        runCatching { SupabaseClient.fetchPlaces(location.latitude, location.longitude) }
+            .onSuccess { refreshed ->
+                runCatching { PlaceDiskCache.write(context, refreshed) }
+                val merged = mergeCatalogRuntimeState(refreshed, places.toList())
+                places.clear()
+                places.addAll(merged)
+                userLocation?.let { recalcDistances(places, it) }
+                refreshSelectedLiveMovement()
+            }
+            .onFailure { error ->
+                android.util.Log.e("AreaMapping", "Área concluída, mas catálogo não atualizou", error)
+            }
+        kotlinx.coroutines.delay(5_000L)
+        val current = AreaMappingCoordinator.status.value as? AreaMappingCoordinator.Status.Completed
+        if (current?.completionId == completed.completionId) {
+            AreaMappingCoordinator.dismissFeedback()
         }
     }
 
@@ -748,42 +969,88 @@ private fun NearbyPlacesCloneApp(
     }
 
     LaunchedEffect(Unit) {
-        try {
-            val fetched = SupabaseClient.fetchPlaces()
+        val cached = PlaceDiskCache.read(context)
+        if (cached != null && cached.places.isNotEmpty()) {
             places.clear()
-            places.addAll(fetched)
-            // Presence is confirmed later by the authenticated server endpoint.
+            places.addAll(cached.places)
             userLocation?.let { loc -> recalcDistances(places, loc) }
-        } catch (_: Exception) {
-            // Mantem a lista vazia em caso de erro
+            // Reaplica somente movimentos ainda válidos do Supabase; as
+            // chamadas ao provider continuam aguardando GPS e catálogo atuais.
+            refreshSelectedLiveMovement()
+            isLoadingPlaces = false
         }
         isLoadingPlaces = false
     }
 
-    // Fluxo contínuo de localização: recalcula distância dos lugares e detecta
-    // presença a cada update. O LocationForegroundService mantém a coleta viva
-    // mesmo com o app em segundo plano. Aqui só observamos o StateFlow.
-    LaunchedEffect(Unit) {
-        // Single-shot inicial para fix rápido (antes do service ligar).
-        LocationClient.getCurrentLocation(context)?.let { loc ->
-            userLocation = loc
-            recalcDistances(places, loc)
-            mapCurrentAreaAndRefresh(loc)
-            refreshSelectedLiveMovement()
-            refreshEvents(loc)
+    suspend fun applyLocationUpdate(loc: android.location.Location) {
+        if (developerMockPlace != null && loc.provider != DEVELOPER_LOCATION_PROVIDER) return
+        val isCurrentFix = loc.provider == DEVELOPER_LOCATION_PROVIDER || !LocationPreferences.isCached(loc)
+        if (!isCurrentFix) return
+        hasCurrentLocationFix = true
+        if (loc.provider != DEVELOPER_LOCATION_PROVIDER) {
+            LocationPreferences.saveLastLocation(context, loc)
         }
-        // Inicia o foreground service — ele registra o callback do GPS e emite
-        // para LocationClient.locationState.
-        LocationController.startForegroundTracking(context)
+        userLocation = loc
+        recalcDistances(places, loc)
+        val center = lastCatalogCenter
+        val mustRefreshCatalog = center == null || DistanceUtils.haversineMeters(
+            center.latitude, center.longitude, loc.latitude, loc.longitude
+        ) >= 2_000.0
+        if (mustRefreshCatalog) {
+            val requestedCenter = android.location.Location(loc)
+            scope.launch {
+                runCatching { SupabaseClient.fetchPlaces(loc.latitude, loc.longitude) }
+                    .onSuccess { nearby ->
+                        // Ignora a resposta se o usuário mudou de área durante
+                        // a requisição: ela não pode alimentar o Outscraper.
+                        val current = userLocation
+                        if (current == null || DistanceUtils.haversineMeters(
+                                current.latitude, current.longitude,
+                                requestedCenter.latitude, requestedCenter.longitude
+                            ) >= 2_000.0
+                        ) return@onSuccess
+                        PlaceDiskCache.write(context, nearby)
+                        val merged = mergeCatalogRuntimeState(nearby, places.toList())
+                        places.clear()
+                        places.addAll(merged)
+                        recalcDistances(places, loc)
+                        lastCatalogCenter = requestedCenter
+                        refreshSelectedLiveMovement()
+                    }
+                    .onFailure { error -> android.util.Log.w("Places", "Falha ao atualizar catálogo regional", error) }
+            }
+        } else {
+            refreshSelectedLiveMovement()
+        }
+        AreaMappingCoordinator.enqueue(loc)
+        if (screen == RootScreen.Events) refreshEvents(loc)
+    }
 
-        // Observa o StateFlow alimentado pelo service.
-        LocationClient.locationState.collect { loc ->
-            if (loc != null) {
-                userLocation = loc
-                recalcDistances(places, loc)
-                mapCurrentAreaAndRefresh(loc)
-                refreshSelectedLiveMovement()
-                if (screen == RootScreen.Events) refreshEvents(loc)
+    // A localização é coletada somente enquanto a Activity está visível.
+    // Assim não há rastreamento contínuo nem notificação persistente de sistema.
+    LaunchedEffect(Unit) {
+        LocationClient.getCurrentLocation(context)?.let { loc ->
+            applyLocationUpdate(loc)
+        }
+        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                LocationClient.locationUpdates(context).collect { loc ->
+                    applyLocationUpdate(loc)
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    runCatching { PresenceSyncClient.leave() }
+                }
+            }
+        }
+    }
+
+    // A entrega de notificações pertence à UI visível, não ao serviço de GPS.
+    LaunchedEffect(activity) {
+        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                runCatching { NotificationCenter.sync(context) }
+                kotlinx.coroutines.delay(30_000L)
             }
         }
     }
@@ -792,8 +1059,7 @@ private fun NearbyPlacesCloneApp(
         while (true) {
             val nextHour = java.time.Instant.now().truncatedTo(ChronoUnit.HOURS).plus(1, ChronoUnit.HOURS)
             kotlinx.coroutines.delay(Duration.between(java.time.Instant.now(), nextHour).toMillis().coerceAtLeast(1_000L))
-            userLocation?.let { location -> mapCurrentAreaAndRefresh(location, forceRefreshCheck = true) }
-            refreshSelectedLiveMovement()
+            if (hasCurrentLocationFix) refreshSelectedLiveMovement()
         }
     }
     val selectedPlace = places.firstOrNull { it.id == selectedPlaceId }
@@ -821,13 +1087,12 @@ private fun NearbyPlacesCloneApp(
     val storyPlaces = places.mapNotNull { place ->
         publicStoryCounts[place.placeId]?.let { count -> place.copy(stories = count) }
     }.sortedByDescending { it.stories }
-    // O mapa não exibe mais o catálogo inteiro: ele usa os dois rankings
+    // A confirmação de presença continua limitada aos dois rankings seguros
     // calculados a partir da posição atual do usuário (5 km e 5–10 km).
-    // Assim as bolhas representam exatamente os lugares destacados na tela.
-    val rankedBubblePlaces = remember(places.toList(), userLocation) {
+    val presenceEligiblePlaces = remember(places.toList(), userLocation) {
         eligibleNearbyPlaces(places.toList(), userLocation)
     }
-    val currentEligiblePlaceIds = rankedBubblePlaces.mapTo(linkedSetOf()) { it.placeId }
+    val currentEligiblePlaceIds = presenceEligiblePlaces.mapTo(linkedSetOf()) { it.placeId }
     LaunchedEffect(currentEligiblePlaceIds, places.size, isLoadingPlaces, isRefreshingLive) {
         when {
             currentEligiblePlaceIds.isNotEmpty() -> stableEligiblePlaceIds = currentEligiblePlaceIds
@@ -835,11 +1100,6 @@ private fun NearbyPlacesCloneApp(
             // places.clear() during an in-flight refresh is transient; preserve
             // the last complete ranking so presence cannot flicker.
         }
-    }
-    // Lugares confirmados ao vivo ficam somente na faixa de movimento. Isso
-    // evita duplicar o mesmo estabelecimento também como bolha no mapa.
-    val bubbleNodes = remember(rankedBubblePlaces) {
-        layoutBubbles(rankedBubblePlaces.filterNot { it.liveMovementAvailable })
     }
     val pinNodes = remember(events.toList(), userLocation) { layoutPins(events.toList(), userLocation) }
     val friendChatMessages = activeFriendChatId?.let { friendChats[it]?.toList().orEmpty() }.orEmpty()
@@ -851,7 +1111,9 @@ private fun NearbyPlacesCloneApp(
             fromMe = message.fromMe,
             userName = if (message.fromMe) null else "Pessoa anônima",
             text = message.body,
-            time = "agora"
+            time = relativeEventTime(message.createdAt),
+            createdAt = message.createdAt,
+            remoteId = message.id
         )
     }
 
@@ -863,8 +1125,13 @@ private fun NearbyPlacesCloneApp(
     }
 
     LaunchedEffect(places.map { it.placeId }) {
-        runCatching { refreshPublicStories() }
-            .onFailure { presenceMessage = it.message }
+        try {
+            refreshPublicStories()
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            presenceMessage = error.message
+        }
     }
 
     fun pushToast(notif: NotificationItem) {
@@ -875,8 +1142,11 @@ private fun NearbyPlacesCloneApp(
 
     fun applyVerifiedPresence(next: PresenceSyncClient.State) {
         val previousPlaceId = presentPlaceId
-        val eligibleIds = currentEligiblePlaceIds.ifEmpty { stableEligiblePlaceIds }
-        val nextPlace = places.firstOrNull { it.placeId == next.placeId && it.placeId in eligibleIds }
+        val eligibleIds = developerMockPlace?.let { setOf(it.placeId) }
+            ?: currentEligiblePlaceIds.ifEmpty { stableEligiblePlaceIds }
+        val nextPlace = places.firstOrNull {
+            it.placeId == next.placeId && (next.simulated || it.placeId in eligibleIds)
+        }
         val acceptedState = if (next.present && nextPlace == null) {
             PresenceSyncClient.State(present = false)
         } else next
@@ -891,6 +1161,14 @@ private fun NearbyPlacesCloneApp(
         presenceState = acceptedState
         presentPlaceId = nextPlace?.id
 
+        if (acceptedState.present && acceptedState.simulated && nextPlace != null) {
+            developerMockPlace = nextPlace
+            stableEligiblePlaceIds = stableEligiblePlaceIds + nextPlace.placeId
+            val simulatedLocation = developerLocationAt(nextPlace)
+            userLocation = simulatedLocation
+            recalcDistances(places, simulatedLocation)
+        }
+
         if (acceptedState.present && nextPlace != null && previousPlaceId != nextPlace.id) {
             viewingPlaceStoryIndex = null
             viewingPublicStoryPlaceId = null
@@ -904,8 +1182,9 @@ private fun NearbyPlacesCloneApp(
             selectedPlaceId = null
             pushToast(NotificationItem(
                 1001, "arrival", nextPlace.id,
-                "GPS confirmado em ${nextPlace.name}",
-                "Pessoas anônimas, stories e chat do local foram liberados.",
+                if (acceptedState.simulated) "Simulação ativa em ${nextPlace.name}" else "GPS confirmado em ${nextPlace.name}",
+                if (acceptedState.simulated) "A presença continuará ativa até você desligar no modo desenvolvedor."
+                else "Pessoas anônimas, stories e chat do local foram liberados.",
                 "agora", true
             ))
         } else if (!acceptedState.present && previousPlaceId != null) {
@@ -925,18 +1204,50 @@ private fun NearbyPlacesCloneApp(
         }
     }
 
+    fun stopPresenceSimulation() {
+        developerMockPlace = null
+        consecutivePresenceMisses = 2
+        scope.launch {
+            runCatching { PresenceSyncClient.stopSimulation() }
+                .onSuccess { state ->
+                    presenceMessage = null
+                    applyVerifiedPresence(state)
+                }
+                .onFailure { presenceMessage = it.message ?: "Não foi possível encerrar a simulação" }
+            LocationClient.getCurrentLocation(context)?.let { applyLocationUpdate(it) }
+        }
+    }
+
+    // Restaura uma simulação persistida no servidor somente depois que o
+    // catálogo estiver disponível para resolver o place_id local.
+    LaunchedEffect(isLoadingPlaces) {
+        if (!isLoadingPlaces) {
+            runCatching { PresenceSyncClient.fetchState() }
+                .onSuccess { applyVerifiedPresence(it) }
+                .onFailure { presenceMessage = it.message }
+        }
+    }
+
     // Only a successful authenticated server response unlocks presence features.
     LaunchedEffect(userLocation, currentEligiblePlaceIds, stableEligiblePlaceIds) {
         val location = userLocation ?: return@LaunchedEffect
-        val eligibleIds = currentEligiblePlaceIds.ifEmpty { stableEligiblePlaceIds }
-        runCatching {
-            PresenceSyncClient.verify(
+        if (location.provider == DEVELOPER_LOCATION_PROVIDER || LocationPreferences.isCached(location)) {
+            return@LaunchedEffect
+        }
+        val eligibleIds = developerMockPlace?.let { setOf(it.placeId) }
+            ?: currentEligiblePlaceIds.ifEmpty { stableEligiblePlaceIds }
+        try {
+            val verified = PresenceSyncClient.verify(
                 location = location,
                 eligiblePlaceIds = eligibleIds.toList()
             )
+            presenceMessage = null
+            applyVerifiedPresence(verified)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            presenceMessage = error.message
         }
-            .onSuccess { presenceMessage = null; applyVerifiedPresence(it) }
-            .onFailure { presenceMessage = it.message }
     }
 
     // Network loss cannot leave exclusive features unlocked forever. The UI
@@ -997,22 +1308,34 @@ private fun NearbyPlacesCloneApp(
     // Busca presenças do backend periodicamente (para a aba Amigos).
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(15_000L)
             runCatching { PresenceSyncClient.fetchState() }
                 .onSuccess { applyVerifiedPresence(it) }
+            kotlinx.coroutines.delay(15_000L)
         }
     }
 
     // Carrega estatísticas quando entra na tela de Desenvolvedor.
     suspend fun refreshDevStats() {
         isLoadingStats = true
-        try {
-            areaStats = SupabaseClient.fetchAreaStats()
-            liveMovementStats = SupabaseClient.fetchLiveMovementStats()
-            apiCallStats = SupabaseClient.fetchApiCallStats()
-            deadZonePlaceIds = SupabaseClient.fetchLiveProbeMetadata(places.toList())
-                .filterValues { it.outscraperDisabled }.keys
-        } catch (_: Exception) { }
+        devStatsError = null
+        runCatching { DeveloperClient.dashboard() }
+            .onSuccess { dashboard ->
+                areaStats = dashboard.areas
+                liveMovementStats = dashboard.liveMovement
+                apiCallStats = dashboard.apiCalls
+                recentOutscraperPlaces = dashboard.recentOutscraperPlaces
+                outscraperCallsEnabled = dashboard.outscraperEnabled
+                OutscraperClient.setCallsEnabled(dashboard.outscraperEnabled)
+            }
+            .onFailure { error ->
+                devStatsError = error.message ?: "Não foi possível carregar os dados administrativos"
+                // Movimento ao vivo continua publicamente legível; preserva a
+                // parte útil do painel caso o endpoint administrativo falhe.
+                runCatching { SupabaseClient.fetchLiveMovementStats() }
+                    .onSuccess { liveMovementStats = it }
+            }
+        runCatching { SupabaseClient.fetchLiveProbeMetadata(places.toList()) }
+            .onSuccess { metadata -> deadZonePlaceIds = metadata.filterValues { it.outscraperDisabled }.keys }
         isLoadingStats = false
     }
 
@@ -1020,6 +1343,7 @@ private fun NearbyPlacesCloneApp(
     LaunchedEffect(screen) {
         if (screen == RootScreen.Developer) refreshDevStats()
         if (screen == RootScreen.Events) refreshEvents()
+        if (screen == RootScreen.Settings) refreshSocial(showSpinner = false)
     }
 
     fun createEvent(visibility: String, validityHours: Int, manualLat: Double?, manualLng: Double?) {
@@ -1135,7 +1459,15 @@ private fun NearbyPlacesCloneApp(
                         val list = anonChats.getOrPut(key) { mutableStateListOf() }
                         list.clear()
                         list.addAll(messages.mapIndexed { index, message ->
-                            ChatMessage(index, message.fromMe, if (message.fromMe) null else "Pessoa anônima", message.body, "agora")
+                            ChatMessage(
+                                index,
+                                message.fromMe,
+                                if (message.fromMe) null else "Pessoa anônima",
+                                message.body,
+                                relativeEventTime(message.createdAt),
+                                createdAt = message.createdAt,
+                                remoteId = message.id
+                            )
                         })
                     }
                     .onFailure {
@@ -1147,6 +1479,30 @@ private fun NearbyPlacesCloneApp(
         chatDraft = ""
     }
 
+    val siblingOverlayVisible = selectedPlaceId != null || viewingPlaceStoryIndex != null ||
+        activeAnonContact != null || showNotifications || activeFriendChatId != null ||
+        activeAnonChat != null || activePlaceChat
+    val hideBottomNavigation = siblingOverlayVisible || creatingEvent || selectedEventId != null ||
+        viewingStoryIndex != null || screen == RootScreen.Settings || screen == RootScreen.Developer
+    val handlesInAppBack = hideBottomNavigation || screen == RootScreen.Settings || screen == RootScreen.Developer
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
+    BackHandler(enabled = handlesInAppBack && !imeVisible) {
+        when {
+            activePlaceChat -> { activePlaceChat = false; chatDraft = "" }
+            activeAnonChat != null -> { activeAnonChat = null; chatDraft = "" }
+            activeFriendChatId != null -> { activeFriendChatId = null; friendChatError = null; chatDraft = "" }
+            showNotifications -> showNotifications = false
+            activeAnonContact != null -> activeAnonContact = null
+            viewingPlaceStoryIndex != null -> { viewingPlaceStoryIndex = null; viewingPublicStoryPlaceId = null }
+            viewingStoryIndex != null -> viewingStoryIndex = null
+            selectedPlaceId != null -> selectedPlaceId = null
+            creatingEvent -> creatingEvent = false
+            selectedEventId != null -> selectedEventId = null
+            screen == RootScreen.Settings || screen == RootScreen.Developer -> screen = RootScreen.Profile
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1156,18 +1512,20 @@ private fun NearbyPlacesCloneApp(
             modifier = Modifier.fillMaxSize(),
             containerColor = NiteflowBackground,
             bottomBar = {
-                BottomNavBar(
-                    screen = screen,
-                    socialUnreadCount = friends.sumOf { it.unreadCount } + socialState?.incoming.orEmpty().size,
-                    onSelect = { next ->
-                    if (next != screen) {
-                        selectedEventId = null
-                        viewingStoryIndex = null
-                        creatingEvent = false
-                    }
-                    screen = next
-                    }
-                )
+                if (!hideBottomNavigation) {
+                    BottomNavBar(
+                        screen = screen,
+                        socialUnreadCount = friends.sumOf { it.unreadCount } + socialState?.incoming.orEmpty().size,
+                        onSelect = { next ->
+                            if (next != screen) {
+                                selectedEventId = null
+                                viewingStoryIndex = null
+                                creatingEvent = false
+                            }
+                            screen = next
+                        }
+                    )
+                }
             }
         ) { innerPadding ->
             Box(
@@ -1175,6 +1533,11 @@ private fun NearbyPlacesCloneApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (siblingOverlayVisible) Modifier.clearAndSetSemantics { } else Modifier)
+                ) {
                 when (screen) {
                     RootScreen.Home -> HomeScreen(
                         places = places,
@@ -1183,13 +1546,14 @@ private fun NearbyPlacesCloneApp(
                         onModeChange = { homeMode = it },
                         selectedPlaceId = selectedPlaceId,
                         presentPlaceId = presentPlaceId,
-                        bubbleNodes = bubbleNodes,
+                        anonymousPeopleCount = presenceState.occupants.size,
+                        simulationActive = presenceState.present && presenceState.simulated,
                         showNoPresenceHint = showNoPresenceHint,
                         unreadCount = unreadCount,
                         userLocation = userLocation,
                         placeSearch = placeSearch,
                         showPlaceSearch = showPlaceSearch,
-                        isLoading = isLoadingPlaces || isRefreshingLive,
+                        isLoading = isLoadingPlaces,
                         isRefreshingLive = isRefreshingLive,
                         userProfile = userProfile,
                         hasOwnStories = publicPlaceStories.any { it.ownedByMe },
@@ -1210,7 +1574,8 @@ private fun NearbyPlacesCloneApp(
                             viewingPublicStoryPlaceId = OWN_STORIES_KEY
                             viewingPlaceStoryIndex = 0
                         },
-                        onAddStory = { addStoryRequest() }
+                        onAddStory = { addStoryRequest() },
+                        onStopSimulation = ::stopPresenceSimulation
                     )
 
                     RootScreen.Events -> EventsScreenSurgical(
@@ -1236,6 +1601,8 @@ private fun NearbyPlacesCloneApp(
                         onUploadStory = { event, uri, location -> uploadEventStory(event, uri, location) },
                         onDeleteStory = { photo, onDeleted -> deleteEventStory(photo, onDeleted) },
                         onDeleteEvent = { event -> deleteEvent(event) },
+                        onReportStory = { photo -> reportContent("story", photo.remoteId) },
+                        onReportEvent = { event -> reportContent("event", event.remoteId) },
                         onOpenStory = { viewingStoryIndex = it },
                         onCloseStory = { viewingStoryIndex = null }
                     )
@@ -1253,8 +1620,7 @@ private fun NearbyPlacesCloneApp(
                         onCancel = { request -> socialAction("Solicitação cancelada") { SocialRepository.cancel(request.id, request.profile.userId) } },
                         onRemove = { profile -> socialAction("Amizade removida") { SocialRepository.removeFriend(profile.userId) } },
                         onBlock = { profile -> socialAction("Usuário bloqueado") { SocialRepository.block(profile.userId) } },
-                        onUnblock = { profile -> socialAction("Usuário desbloqueado") { SocialRepository.unblock(profile.userId) } },
-                        onRefresh = { scope.launch { refreshSocial() } },
+                        onReport = { profile -> socialAction("Denúncia enviada para análise") { SocialRepository.reportUser(profile.userId, "Denúncia enviada pelo usuário") } },
                         onMarkAllRead = {
                             scope.launch {
                                 socialLoading = true
@@ -1277,22 +1643,94 @@ private fun NearbyPlacesCloneApp(
                     RootScreen.Profile -> ProfileScreenClone(
                         events = events.toList(),
                         friendCount = friends.size,
+                        storyCount = publicPlaceStories.count { it.ownedByMe } + events.sumOf { event -> event.photos.count { it.ownedByMe } },
                         profile = userProfile,
-                        authenticatedUser = authenticatedUser,
                         onSaveProfile = ::saveUserProfile,
                         onSignOut = onSignOut,
-                        onNavigateTo = { screen = it }
+                        hasDeveloperAccess = hasDeveloperAccess,
+                        onNavigateTo = { destination ->
+                            if (destination != RootScreen.Developer || hasDeveloperAccess) screen = destination
+                        }
                     )
 
-                    RootScreen.Developer -> SurgicalDeveloperScreen(
+                    RootScreen.Settings -> SettingsScreen(
+                        blocked = socialState?.blocked.orEmpty(),
+                        accountEmail = authenticatedUser.email,
+                        isLoading = socialLoading,
+                        message = socialMessage,
+                        onBack = { screen = RootScreen.Profile },
+                        onUnblock = { profile -> socialAction("Usuário desbloqueado") { SocialRepository.unblock(profile.userId) } },
+                        onDeleteAccount = {
+                            scope.launch {
+                                socialLoading = true
+                                runCatching { AccountRepository.deleteMyAccount() }
+                                    .onSuccess {
+                                        onSignOut()
+                                    }
+                                    .onFailure { socialMessage = it.message ?: "Não foi possível excluir a conta" }
+                                socialLoading = false
+                            }
+                        }
+                    )
+
+                    RootScreen.Developer -> if (hasDeveloperAccess) SurgicalDeveloperScreen(
                         places = places.toList(),
                         areaStats = areaStats,
                         liveMovementStats = liveMovementStats,
                         apiCallStats = apiCallStats,
+                        recentOutscraperPlaces = recentOutscraperPlaces,
                         deadZonePlaceIds = deadZonePlaceIds,
+                        outscraperCallsEnabled = outscraperCallsEnabled,
+                        simulatedPlace = developerMockPlace,
+                        simulatedPresenceConfirmed = developerMockPlace?.placeId == presenceState.placeId && presenceState.present,
+                        simulationMessage = presenceMessage,
                         isLoading = isLoadingStats,
+                        statusMessage = devStatsError,
+                        isUpdatingOutscraper = isUpdatingOutscraper,
                         onBack = { screen = RootScreen.Profile },
                         onRefresh = { scope.launch { refreshDevStats() } },
+                        onOutscraperCallsEnabledChange = { enabled ->
+                            if (!isUpdatingOutscraper) scope.launch {
+                                isUpdatingOutscraper = true
+                                devStatsError = null
+                                runCatching { DeveloperClient.setOutscraperEnabled(enabled) }
+                                    .onSuccess { confirmed ->
+                                        outscraperCallsEnabled = confirmed
+                                        OutscraperClient.setCallsEnabled(confirmed)
+                                        developerPrefs.edit().putBoolean("outscraper_calls_enabled", confirmed).apply()
+                                        if (confirmed) lastLiveRefreshAt = null
+                                    }
+                                    .onFailure { devStatsError = it.message ?: "O servidor não confirmou a alteração" }
+                                isUpdatingOutscraper = false
+                            }
+                        },
+                        onSimulateAtPlace = { place ->
+                            if (place.latitude != 0.0 && place.longitude != 0.0) {
+                                presenceMessage = null
+                                developerMockPlace = place
+                                stableEligiblePlaceIds = stableEligiblePlaceIds + place.placeId
+                                scope.launch {
+                                    val simulatedLocation = developerLocationAt(place)
+                                    userLocation = simulatedLocation
+                                    recalcDistances(places, simulatedLocation)
+                                    runCatching {
+                                        PresenceSyncClient.startSimulation(place.placeId)
+                                    }
+                                        .onSuccess { state ->
+                                            presenceMessage = if (state.present && state.placeId == place.placeId) {
+                                                null
+                                            } else {
+                                                "O servidor não conseguiu ativar a simulação neste lugar."
+                                            }
+                                            applyVerifiedPresence(state)
+                                        }
+                                        .onFailure { presenceMessage = it.message ?: "Não foi possível confirmar a presença simulada" }
+                                    AreaMappingCoordinator.enqueue(simulatedLocation, force = true)
+                                    refreshSelectedLiveMovement(force = true)
+                                }
+                            }
+                        },
+                        onStopSimulation = ::stopPresenceSimulation,
                         onSendToDeadZone = { placeId ->
                             scope.launch {
                                 runCatching { SupabaseClient.sendPlaceToDeadZone(placeId) }
@@ -1304,15 +1742,50 @@ private fun NearbyPlacesCloneApp(
                                     }
                             }
                         },
+                        onRemoveFromDeadZone = { placeId ->
+                            scope.launch {
+                                runCatching { SupabaseClient.removePlaceFromDeadZone(placeId) }
+                                    .onSuccess {
+                                        deadZonePlaceIds = deadZonePlaceIds - placeId
+                                        refreshDevStats()
+                                    }
+                            }
+                        },
                         onDeleteArea = { areaKey ->
                             scope.launch {
                                 try {
-                                    SupabaseClient.deleteAreaCascade(areaKey)
+                                    DeveloperClient.deleteArea(areaKey)
+                                    val location = userLocation ?: return@launch
+                                    val refreshed = SupabaseClient.fetchPlaces(location.latitude, location.longitude)
+                                    runCatching { PlaceDiskCache.write(context, refreshed) }
+                                    val merged = mergeCatalogRuntimeState(refreshed, places.toList())
+                                    places.clear()
+                                    places.addAll(merged)
+                                    userLocation?.let { recalcDistances(places, it) }
+                                    refreshSelectedLiveMovement()
                                     refreshDevStats()
                                 } catch (_: Exception) { }
                             }
+                        },
+                        onRetryArea = { area ->
+                            scope.launch {
+                                runCatching { DeveloperClient.retryArea(area.areaKey) }
+                                    .onSuccess { released ->
+                                        if (released) {
+                                            val location = android.location.Location("niteflow_area_retry").apply {
+                                                latitude = area.centerLat
+                                                longitude = area.centerLng
+                                                accuracy = area.radiusMeters.toFloat()
+                                                time = System.currentTimeMillis()
+                                            }
+                                            AreaMappingCoordinator.enqueue(location, force = true)
+                                        }
+                                        refreshDevStats()
+                                    }
+                            }
                         }
-                    )
+                    ) else LaunchedEffect(Unit) { screen = RootScreen.Profile }
+                }
                 }
 
                 if (selectedPlace != null) {
@@ -1383,6 +1856,9 @@ private fun NearbyPlacesCloneApp(
                                 }
                             }
                         } else null,
+                        onReport = if (!viewerStory.ownedByMe) {
+                            { reportContent("story", viewerStory.id) }
+                        } else null,
                         onClose = { viewingPlaceStoryIndex = null; viewingPublicStoryPlaceId = null }
                     )
                 }
@@ -1391,9 +1867,43 @@ private fun NearbyPlacesCloneApp(
                     val contact = activeAnonContact!!
                     val place = places.firstOrNull { it.id == contact.first }
                     AnonymousContactOverlay(
-                        label = contact.second.label,
+                        person = contact.second,
                         placeName = place?.name.orEmpty(),
                         onClose = { activeAnonContact = null },
+                        onAddFriend = {
+                            scope.launch {
+                                runCatching { PresenceSyncClient.requestFriend(contact.second.id) }
+                                    .onSuccess {
+                                        presenceMessage = "Solicitação enviada"
+                                        presenceState = PresenceSyncClient.fetchState()
+                                        activeAnonContact = null
+                                    }
+                                    .onFailure { presenceMessage = it.message }
+                            }
+                        },
+                        onBlock = {
+                            scope.launch {
+                                runCatching { PresenceSyncClient.blockPeer(contact.second.id) }
+                                    .onSuccess {
+                                        anonChats.remove(contact.second.id)
+                                        presenceState = PresenceSyncClient.fetchState()
+                                        activeAnonContact = null
+                                        activeAnonChat = null
+                                        presenceMessage = "Pessoa bloqueada"
+                                    }
+                                    .onFailure { presenceMessage = it.message }
+                            }
+                        },
+                        onReport = {
+                            scope.launch {
+                                runCatching { PresenceSyncClient.reportPeer(contact.second.id) }
+                                    .onSuccess {
+                                        presenceMessage = "Denúncia enviada para análise"
+                                        activeAnonContact = null
+                                    }
+                                    .onFailure { presenceMessage = it.message ?: "Não foi possível denunciar" }
+                            }
+                        },
                         onStartChat = {
                             activeAnonChat = contact
                             activeAnonContact = null
@@ -1403,7 +1913,15 @@ private fun NearbyPlacesCloneApp(
                                         val list = anonChats.getOrPut(contact.second.id) { mutableStateListOf() }
                                         list.clear()
                                         list.addAll(messages.mapIndexed { index, message ->
-                                            ChatMessage(index, message.fromMe, if (message.fromMe) null else "Pessoa anônima", message.body, "agora")
+                                            ChatMessage(
+                                                index,
+                                                message.fromMe,
+                                                if (message.fromMe) null else "Pessoa anônima",
+                                                message.body,
+                                                relativeEventTime(message.createdAt),
+                                                createdAt = message.createdAt,
+                                                remoteId = message.id
+                                            )
                                         })
                                     }
                                     .onFailure { presenceMessage = it.message; activeAnonChat = null }
@@ -1487,6 +2005,9 @@ private fun NearbyPlacesCloneApp(
                                 }
                                 activeFriendChatId = null
                             },
+                            onReportMessage = { message ->
+                                if (message.remoteId.isNotBlank()) reportContent("message", message.remoteId)
+                            },
                             onClose = {
                                 activeFriendChatId = null
                                 friendChatError = null
@@ -1500,12 +2021,19 @@ private fun NearbyPlacesCloneApp(
                     val place = places.firstOrNull { it.id == activeAnonChat!!.first }
                     if (place != null && presentPlaceId == place.id) {
                     ChatOverlayClone(
-                        title = "Pessoa anônima",
-                        subtitle = "Mesmo local · identidade protegida",
+                        title = activeAnonChat!!.second.genderLabel,
+                        subtitle = "Anônimo · mensagens expiram em 24 h",
                         messages = anonChatMessages,
                         draft = chatDraft,
                         onDraftChange = { chatDraft = it },
                         onSend = { sendChatMessage() },
+                        onReportMessage = { message ->
+                            if (message.remoteId.isNotBlank()) reportContent("message", message.remoteId)
+                        },
+                        onOptions = {
+                            activeAnonContact = activeAnonChat
+                            activeAnonChat = null
+                        },
                         onClose = { activeAnonChat = null; chatDraft = "" }
                     )
                     }
@@ -1521,6 +2049,9 @@ private fun NearbyPlacesCloneApp(
                             draft = chatDraft,
                             onDraftChange = { chatDraft = it },
                             onSend = { sendChatMessage() },
+                            onReportMessage = { message ->
+                                if (message.remoteId.isNotBlank()) reportContent("message", message.remoteId)
+                            },
                             onClose = { activePlaceChat = false; chatDraft = "" }
                         )
                     }
@@ -1601,6 +2132,97 @@ private fun NearbyPlacesCloneApp(
                 }
             }
         }
+
+        AreaMappingFeedback(
+            status = areaMappingStatus,
+            onRetry = AreaMappingCoordinator::retry,
+            onDismiss = AreaMappingCoordinator::dismissFeedback,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    bottom = if (hideBottomNavigation) 18.dp else 82.dp
+                )
+                .zIndex(70f)
+        )
+    }
+}
+
+@Composable
+private fun AreaMappingFeedback(
+    status: AreaMappingCoordinator.Status,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (status is AreaMappingCoordinator.Status.Idle) return
+    val isWorking = status is AreaMappingCoordinator.Status.Mapping ||
+        status is AreaMappingCoordinator.Status.WaitingRetry
+    val (message, borderColor) = when (status) {
+        is AreaMappingCoordinator.Status.Mapping ->
+            "Buscando novos lugares nesta área…" to NiteflowAccent
+        is AreaMappingCoordinator.Status.WaitingRetry ->
+            status.message to LiveMedium
+        is AreaMappingCoordinator.Status.Completed -> {
+            val message = when {
+                status.googleSearchExecuted && status.placesSaved == 1 ->
+                    "Área mapeada: 1 lugar encontrado."
+                status.googleSearchExecuted ->
+                    "Área mapeada: ${status.placesSaved} lugares encontrados."
+                else -> "Os lugares desta área já estão atualizados."
+            }
+            message to NiteflowSuccess
+        }
+        is AreaMappingCoordinator.Status.Failed ->
+            status.message to LiveHigh
+        AreaMappingCoordinator.Status.Idle -> return
+    }
+
+    Surface(
+        color = Color(0xF21F2630),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.65f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (isWorking) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = borderColor
+                )
+            } else {
+                Text(
+                    text = if (status is AreaMappingCoordinator.Status.Completed) "✓" else "!",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = borderColor
+                )
+            }
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = NiteflowTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            if (status is AreaMappingCoordinator.Status.Failed) {
+                TextButton(onClick = onRetry) {
+                    Text("Tentar novamente", color = NiteflowAccent)
+                }
+            } else if (!isWorking) {
+                Text(
+                    "X",
+                    color = TabInactive,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.clickable(onClick = onDismiss)
+                )
+            }
+        }
     }
 }
 
@@ -1613,7 +2235,10 @@ private fun NearbyPlacesCloneApp(
  */
 @Composable
 private fun LocationStatusChip(userLocation: android.location.Location?) {
+    val context = LocalContext.current
     val (dotColor, label) = when {
+        userLocation == null && !LocationClient.isDeviceLocationEnabled(context) ->
+            LiveHigh to "Ative a localização do celular"
         userLocation == null -> LiveHigh to "GPS indisponível"
         userLocation.hasAccuracy() && userLocation.accuracy > 50f -> LiveMedium to "Baixa precisão"
         else -> PresenceBlue to "Localização ativa"
@@ -1650,7 +2275,8 @@ private fun HomeScreen(
     onModeChange: (MapListMode) -> Unit,
     selectedPlaceId: Int?,
     presentPlaceId: Int?,
-    bubbleNodes: List<BubbleNode>,
+    anonymousPeopleCount: Int,
+    simulationActive: Boolean,
     showNoPresenceHint: Boolean,
     unreadCount: Int,
     userLocation: android.location.Location?,
@@ -1666,14 +2292,26 @@ private fun HomeScreen(
     onSelectPlace: (Int) -> Unit,
     onOpenPublicStories: (String) -> Unit,
     onOpenOwnStories: () -> Unit,
-    onAddStory: () -> Unit
+    onAddStory: () -> Unit,
+    onStopSimulation: () -> Unit
 ) {
     val nearbySections = nearbyPlaceSections(places, userLocation)
-    val displayedPlaces = nearbySections.flatMap { it.places }
-    val livePlaces = nearbySections.flatMap { it.places }.filter { it.liveMovementAvailable }
-    val listedPlaces = displayedPlaces.filter { place ->
-        placeSearch.isBlank() || place.name.contains(placeSearch.trim(), ignoreCase = true)
-    }
+    val livePlaces = nearbyLivePlaces(places, userLocation)
+    val presentPlace = places.firstOrNull { it.id == presentPlaceId }
+    val mapPlaces = topNearbyBubblePlaces(places, userLocation, presentPlaceId)
+    // A lista é o catálogo completo. Distância é o critério principal e o
+    // número de avaliações desempata lugares igualmente próximos.
+    val listedPlaces = places
+        .distinctBy { it.placeId.ifBlank { it.id.toString() } }
+        .filter { place -> placeSearch.isBlank() || place.name.contains(placeSearch.trim(), ignoreCase = true) }
+        .sortedWith(
+            compareBy<Place> { place ->
+                userLocation?.let { location ->
+                    DistanceUtils.haversineMeters(location.latitude, location.longitude, place.latitude, place.longitude)
+                } ?: parseDistance(place.distance).toDouble().takeIf { it > 0.0 } ?: Double.MAX_VALUE
+            }.thenByDescending { it.reviews }
+                .thenBy { it.name.lowercase() }
+        )
 
     Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1686,12 +2324,12 @@ private fun HomeScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AuriaMark(size = 18.dp)
-                Text("Perto de voce", style = MaterialTheme.typography.titleMedium, color = Color(0xFFF2F1ED))
+                Text("Perto de você", style = MaterialTheme.typography.titleMedium, color = NiteflowTextPrimary)
                 LocationStatusChip(userLocation = userLocation)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoundIconButton(
-                    icon = { AuriaMark(size = 17.dp) },
+                    icon = { Icon(Icons.Default.Notifications, contentDescription = "Notificações", tint = NiteflowTextSecondary, modifier = Modifier.size(18.dp)) },
                     showBadge = unreadCount > 0,
                     badgeText = if (unreadCount > 9) "9+" else unreadCount.toString(),
                     onClick = onToggleNotifications
@@ -1703,18 +2341,43 @@ private fun HomeScreen(
             }
         }
 
+        if (simulationActive && presentPlace != null) {
+            Surface(
+                color = PresenceBlue.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, PresenceBlue.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 11.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = PresenceBlue, modifier = Modifier.size(18.dp))
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Text("Simulação ativa", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                        Text(presentPlace.name, style = MaterialTheme.typography.labelSmall, color = NiteflowTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(onClick = onStopSimulation) {
+                        Text("Desligar", color = NiteflowDanger, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         LazyRow(
             modifier = Modifier.padding(start = 18.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                StoryAvatar(
-                    title = userProfile.name,
-                    active = hasOwnStories,
-                    onClick = { if (hasOwnStories) onOpenOwnStories() else onAddStory() },
-                    hue = null,
-                    photoUrl = userProfile.photoUri
-                )
+            if (hasOwnStories) {
+                item {
+                    StoryAvatar(
+                        title = "Meu story",
+                        active = true,
+                        onClick = onOpenOwnStories,
+                        hue = null,
+                        photoUrl = userProfile.photoUri
+                    )
+                }
             }
             items(storyPlaces) { place ->
                 StoryAvatar(
@@ -1736,7 +2399,7 @@ private fun HomeScreen(
                     .fillMaxWidth()
             ) {
                 Text(
-                    text = "Voce precisa estar no local pra postar um story ali.",
+                    text = "Você precisa estar no local para publicar um story.",
                     color = LiveMedium,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
@@ -1744,34 +2407,46 @@ private fun HomeScreen(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (homeMode == MapListMode.Map) {
-                    "No mapa: apenas lugares abertos. Bolha maior = mais avaliações."
-                } else {
-                    "Bares e casas noturnas disponíveis. Use a busca pelo nome."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF5B6472),
-                modifier = Modifier.weight(1f)
-            )
-            if (homeMode == MapListMode.Map && places.size > 8) {
-                Surface(
-                    color = Color(0xFF1F2630),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.clickable { onModeChange(MapListMode.List) }
-                ) {
+        if (homeMode == MapListMode.Map && presentPlace != null && anonymousPeopleCount > 0) {
+            Surface(
+                color = NiteflowElevated,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, NiteflowAccent.copy(alpha = 0.42f)),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 5.dp)
+                    .clickable { onSelectPlace(presentPlace.id) }
+            ) {
+                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(NiteflowAccent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.People, contentDescription = null, tint = NiteflowAccent, modifier = Modifier.size(18.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text("$anonymousPeopleCount pessoas aqui agora", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = NiteflowTextPrimary)
+                        Text("${presentPlace.name} · conversar anonimamente", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Abrir pessoas", tint = NiteflowAccent, modifier = Modifier.size(20.dp))
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "+${places.size - 8} na lista",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (homeMode == MapListMode.Map) "Explorar lugares"
+                        else "Lugares próximos",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = NiteflowTextPrimary
+                    )
+                    Text(
+                        text = if (homeMode == MapListMode.Map) "Top 10 abertos por avaliações em até 10 km"
+                        else "${listedPlaces.size} ${if (listedPlaces.size == 1) "lugar encontrado" else "lugares encontrados"} · por distância",
+                        style = MaterialTheme.typography.labelSmall,
                         color = NiteflowTextMuted,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1787,49 +2462,52 @@ private fun HomeScreen(
 
         Box(
             modifier = Modifier
-                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 5.dp)
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0xFF1B212B), NiteflowBackground),
-                        center = Offset(500f, 280f),
-                        radius = 800f
-                    )
+                .then(
+                    if (homeMode == MapListMode.Map) {
+                        Modifier
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(Color(0xFF1A212B), Color(0xFF11161D)),
+                                    center = Offset(500f, 280f),
+                                    radius = 800f
+                                )
+                            )
+                            .border(1.dp, CardBorder.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
+                    } else {
+                        Modifier
+                    }
                 )
         ) {
             if (homeMode == MapListMode.Map) {
                 if (userLocation == null) {
                     Text(
-                        text = "Aguardando sua localização para mostrar os melhores lugares no mapa.",
+                        text = "Aguardando sua localização para mostrar os melhores lugares.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = NiteflowTextMuted,
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
                         textAlign = TextAlign.Center
                     )
                 } else {
-                    // Lugares com movimento confirmado ficam na faixa ao vivo
-                    // e são removidos das bolhas para não aparecerem duas vezes.
-                    if (bubbleNodes.isEmpty()) {
-                        Text(
-                            text = "Nenhum lugar aberto encontrado neste raio.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NiteflowTextMuted,
-                            modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
-                            textAlign = TextAlign.Center
-                        )
-                    } else {
-                        BubbleMap(
-                            nodes = bubbleNodes,
-                            presentPlaceId = presentPlaceId,
+                        RealPlacesMap(
+                        places = mapPlaces,
+                        userLocation = userLocation,
+                        presentPlaceId = presentPlaceId,
+                        anonymousPeopleCount = anonymousPeopleCount,
                             selectedPlaceId = selectedPlaceId,
+                            onAddStory = onAddStory,
                             onSelectPlace = onSelectPlace
-                        )
-                    }
+                    )
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     if (homeMode == MapListMode.List) {
                         if (showPlaceSearch) {
                             item {
@@ -1839,7 +2517,7 @@ private fun HomeScreen(
                                     onValueChange = onPlaceSearchChange,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
                                 )
                             }
                         }
@@ -1900,7 +2578,12 @@ private fun HomeScreen(
                     }
                 }
             }
-            TogglePill(mode = homeMode, onModeChange = onModeChange, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
+            TogglePill(
+                mode = homeMode,
+                onModeChange = onModeChange,
+                mapLabel = "Bolhas",
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+            )
         }
     }
     if (isLoading) {
@@ -1926,23 +2609,38 @@ private fun LiveMovementStrip(
     modifier: Modifier = Modifier
 ) {
     val imageLoader = rememberNiteflowImageLoader()
-    Column(modifier = modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(NiteflowAccent))
+    Column(modifier = modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(NiteflowAccent))
                 Text(
-                    "Com movimento ao vivo",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFFF2F1ED)
+                    "Ao vivo agora",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = NiteflowTextPrimary
                 )
-                Text("· ${livePlaces.size}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF5B6472))
+                Surface(color = NiteflowAccent.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        "${livePlaces.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NiteflowAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
             if (isRefreshing) {
                 Text("Consultando...", style = MaterialTheme.typography.labelSmall, color = NiteflowTextMuted)
             } else {
                 newestLiveFetch(livePlaces)?.let {
-                    Text("Consulta ${formatClockTime(it)}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF6B7280))
+                    Text("Atualizado ${formatClockTime(it)}", style = MaterialTheme.typography.labelSmall, color = NiteflowTextMuted)
                 }
             }
         }
@@ -1952,53 +2650,74 @@ private fun LiveMovementStrip(
                 color = NiteflowAccent,
                 trackColor = Color(0xFF242C37)
             )
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(10.dp))
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(end = 8.dp)
+        ) {
             items(livePlaces, key = { it.placeId.ifBlank { it.id.toString() } }) { place ->
                 val levelColor = occupancyColor(place.occupancyPct)
                 Surface(
-                    color = Color(0xFF161B22),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Color(0xFF242C37)),
-                    modifier = Modifier.width(178.dp).clickable { onSelectPlace(place.id) }
+                    color = NiteflowElevated,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, levelColor.copy(alpha = 0.30f)),
+                    modifier = Modifier
+                        .width(218.dp)
+                        .height(84.dp)
+                        .clickable { onSelectPlace(place.id) }
                 ) {
-                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                             if (place.photoUrl != null) {
                                 AsyncImage(
                                     model = place.photoUrl,
                                     imageLoader = imageLoader,
                                     contentDescription = place.name,
-                                    modifier = Modifier.size(32.dp).clip(CircleShape),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .border(1.dp, levelColor.copy(alpha = 0.55f), CircleShape),
                                     contentScale = ContentScale.Crop
                                 )
                             } else {
-                                AuriaMark(size = 30.dp)
+                                AuriaMark(size = 34.dp)
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(truncateName(place.name, 18), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED), maxLines = 1)
+                            Text(
+                                place.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = NiteflowTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(color = levelColor.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
                                 Text(
-                                    movementStatusName(place.occupancyPct),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    "${place.occupancyPct}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
                                     color = levelColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                 )
                             }
-                            Text("${place.occupancyPct}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold, color = levelColor)
                         }
-                        LinearProgressIndicator(
-                            progress = { place.occupancyPct.coerceIn(0, 100) / 100f },
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
-                            color = levelColor,
-                            trackColor = Color(0xFF242C37)
-                        )
-                        Text(
-                            place.liveMovementFetchedAt?.let { "Consultado às ${formatClockTime(it)}" } ?: "Consulta em tempo real",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF6B7280)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(levelColor))
+                            Text(
+                                liveMovementStatusName(place),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = levelColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(start = 6.dp)
+                            )
+                            Text(
+                                place.liveMovementFetchedAt?.let(::formatClockTime) ?: "agora",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NiteflowTextMuted
+                            )
+                        }
                     }
                 }
         }
@@ -2078,6 +2797,30 @@ private fun nearbyPlaceSections(
     )
 }
 
+private fun nearbyLivePlaces(
+    places: List<Place>,
+    userLocation: android.location.Location?
+): List<Place> {
+    val location = userLocation ?: return emptyList()
+    fun distanceMeters(place: Place): Double = DistanceUtils.haversineMeters(
+        location.latitude,
+        location.longitude,
+        place.latitude,
+        place.longitude
+    )
+    return places.asSequence()
+        .distinctBy { it.placeId.ifBlank { it.id.toString() } }
+        .filter { it.liveMovementAvailable }
+        .filter { it.isOpenNow != false }
+        .filter { distanceMeters(it) <= 10_000.0 }
+        .sortedWith(
+            compareByDescending<Place> { it.occupancyPct }
+                .thenBy { distanceMeters(it) }
+                .thenBy { it.name.lowercase() }
+        )
+        .toList()
+}
+
 /**
  * Single source of truth for places that can be displayed in the two "best
  * places" rankings and, consequently, can receive a verified presence.
@@ -2088,6 +2831,44 @@ private fun eligibleNearbyPlaces(
 ): List<Place> = userLocation?.let { location ->
     nearbyPlaceSections(places, location).flatMap { it.places }
 }.orEmpty()
+
+/**
+ * Os cartões postais da tela Perto: dez lugares abertos com mais avaliações
+ * dentro de 10 km. A distância só desempata; a presença atual nunca some da
+ * tela e, quando necessário, ocupa a décima posição.
+ */
+private fun topNearbyBubblePlaces(
+    places: List<Place>,
+    userLocation: android.location.Location?,
+    presentPlaceId: Int?
+): List<Place> {
+    val location = userLocation ?: return emptyList()
+    fun distance(place: Place) = DistanceUtils.haversineMeters(
+        location.latitude,
+        location.longitude,
+        place.latitude,
+        place.longitude
+    )
+
+    val uniquePlaces = places.distinctBy { it.placeId.ifBlank { it.id.toString() } }
+    val ranked = uniquePlaces.asSequence()
+        .filter { it.latitude != 0.0 || it.longitude != 0.0 }
+        .filter { it.isOpenNow == true }
+        .filter { distance(it) <= 10_000.0 }
+        .filterNot { it.liveMovementAvailable && it.id != presentPlaceId }
+        .sortedWith(
+            compareByDescending<Place> { it.reviews }
+                .thenByDescending { it.rating }
+                .thenBy { distance(it) }
+                .thenBy { it.name.lowercase() }
+        )
+        .toList()
+
+    val presentPlace = presentPlaceId?.let { id -> uniquePlaces.firstOrNull { it.id == id } }
+    val topTen = ranked.take(10)
+    if (presentPlace == null || topTen.any { it.id == presentPlace.id }) return topTen
+    return listOf(presentPlace) + ranked.filterNot { it.id == presentPlace.id }.take(9)
+}
 
 private fun selectLiveCandidates(
     displayedPlaces: List<Place>,
@@ -2115,10 +2896,12 @@ private fun selectLiveCandidates(
             .thenBy { metadata[it.placeId]?.attemptedAt ?: java.time.Instant.EPOCH }
     )
 
-    // Todos os lugares abertos exibidos cujo cache venceu participam da rodada
-    // horária. O limite antigo de três deixava estabelecimentos sem atualização.
+    // Uma rodada é deliberadamente pequena. O cache e a rotação persistida
+    // garantem que os demais lugares tenham vez sem transformar uma abertura
+    // de app em várias consultas ao provedor.
     return (confirmedLive + previouslyLive + neverProbed + negativeRotation)
         .distinctBy { it.placeId }
+        .take(3)
 }
 
 @Composable
@@ -2139,228 +2922,316 @@ private fun NearbySectionHeader(title: String, subtitle: String) {
     }
 }
 
-/** Identifica, no mapa de bolhas, os dois rankings baseados no GPS. */
 @Composable
-private fun RankedBubbleLegend(
-    upToFiveKm: Int,
-    fromFiveToTenKm: Int,
-    modifier: Modifier = Modifier
+private fun RealPlacesMap(
+    places: List<Place>,
+    userLocation: android.location.Location,
+    presentPlaceId: Int?,
+    anonymousPeopleCount: Int,
+    selectedPlaceId: Int?,
+    onAddStory: () -> Unit,
+    onSelectPlace: (Int) -> Unit
 ) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Surface(
-            color = Color(0xD91F2630),
-            shape = RoundedCornerShape(999.dp)
-        ) {
-            Text(
-                text = "Até 5 km · $upToFiveKm abertos",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFF2F1ED),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF202936), Color(0xFF11171F)),
+                    center = Offset(with(density) { maxWidth.toPx() / 2f }, 220f),
+                    radius = 900f
+                )
+            )
+        )
+
+        val boardWidthPx = with(density) { maxWidth.toPx() }
+        val boardHeightPx = with(density) { maxHeight.toPx() }
+        val positionedBubbles = remember(places, boardWidthPx, boardHeightPx) {
+            layoutPlaceMapBubbles(
+                places = places,
+                presentPlaceId = presentPlaceId,
+                widthPx = boardWidthPx,
+                heightPx = boardHeightPx,
+                density = density.density
             )
         }
-        Surface(
-            color = Color(0xD91F2630),
-            shape = RoundedCornerShape(999.dp)
+
+        positionedBubbles.forEach { bubble ->
+            val diameter = bubble.diameterDp.dp
+            val compactGrid = positionedBubbles.size > 9
+            val labelWidth = if (compactGrid) diameter else diameter + 24.dp
+            PlaceMapBubble(
+                place = bubble.place,
+                diameter = diameter,
+                labelWidth = labelWidth,
+                present = bubble.place.id == presentPlaceId,
+                selected = bubble.place.id == selectedPlaceId,
+                popularity = bubble.popularity,
+                showPopularityLabel = !compactGrid,
+                peopleCount = if (bubble.place.id == presentPlaceId) anonymousPeopleCount else 0,
+                onAddStory = if (bubble.place.id == presentPlaceId) onAddStory else null,
+                modifier = Modifier
+                    .offset(
+                        x = with(density) { (bubble.centerXPx - labelWidth.toPx() / 2f).toDp() },
+                        y = with(density) { (bubble.centerYPx - bubble.diameterPx / 2f).toDp() }
+                    )
+                    .zIndex(if (bubble.place.id == presentPlaceId) 3f else 2f),
+                onClick = { onSelectPlace(bubble.place.id) }
+            )
+        }
+
+    }
+}
+
+@Composable
+private fun PlaceMapBubble(
+    place: Place,
+    diameter: Dp,
+    labelWidth: Dp,
+    present: Boolean,
+    selected: Boolean,
+    popularity: BubblePopularity,
+    showPopularityLabel: Boolean,
+    peopleCount: Int,
+    onAddStory: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val imageLoader = rememberNiteflowImageLoader()
+    val ringColor = when {
+        present -> NiteflowAccent
+        selected -> Color.White
+        popularity == BubblePopularity.Featured -> RatingGold
+        popularity == BubblePopularity.Popular -> Color(0xFFFFA94D)
+        else -> NiteflowSuccess
+    }
+    Column(
+        modifier = modifier.width(labelWidth).clickable { onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(diameter)
+                .drawBehind {
+                    if (present) {
+                        drawCircle(NiteflowAccent.copy(alpha = 0.16f), radius = size.minDimension * 0.62f)
+                        drawCircle(NiteflowAccent.copy(alpha = 0.48f), radius = size.minDimension * 0.54f, style = Stroke(width = 2.dp.toPx()))
+                    } else if (popularity == BubblePopularity.Featured) {
+                        drawCircle(RatingGold.copy(alpha = 0.16f), radius = size.minDimension * 0.57f)
+                    }
+                }
         ) {
+            Box(
+                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFF303A48), Color(0xFF151B23)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.LocationOn, contentDescription = null, tint = ringColor, modifier = Modifier.size(diameter * 0.30f))
+            }
+            if (!place.photoUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = place.photoUrl,
+                    imageLoader = imageLoader,
+                    contentDescription = place.name,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+            }
+            Box(modifier = Modifier.fillMaxSize().border(if (present) 4.dp else 3.dp, ringColor, CircleShape))
+            Box(
+                modifier = Modifier.fillMaxSize().clip(CircleShape).background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(0.55f to Color.Transparent, 1f to Color(0xB8000000))
+                    )
+                )
+            )
+            if (present) {
+                Surface(
+                    color = Color(0xF21B222C),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, NiteflowAccent.copy(alpha = 0.70f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 6.dp, y = (-5).dp)
+                        .clickable(enabled = onAddStory != null) { onAddStory?.invoke() }
+                ) {
+                    Text(
+                        "+ Story",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = NiteflowAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            } else if (popularity == BubblePopularity.Featured) {
+                Surface(
+                    color = RatingGold,
+                    shape = CircleShape,
+                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Star, contentDescription = "Mais popular", tint = NiteflowBackground, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+            if (present && peopleCount > 0) {
+                Surface(
+                    color = Color(0xE60D1117),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, NiteflowAccent.copy(alpha = 0.50f)),
+                    modifier = Modifier.align(Alignment.BottomCenter).offset(y = 5.dp)
+                ) {
+                    Text(
+                        "$peopleCount pessoas",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NiteflowTextPrimary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+        Text(
+            text = place.name,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = NiteflowTextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 12.sp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 5.dp),
+            textAlign = TextAlign.Center
+        )
+        if (!present && popularity != BubblePopularity.Regular && showPopularityLabel) {
             Text(
-                text = "De 5 a 10 km · $fromFiveToTenKm abertos",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = NiteflowTextMuted,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                text = if (popularity == BubblePopularity.Featured) "Mais popular" else "Popular",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = ringColor
             )
         }
     }
 }
 
-@Composable
-private fun BubbleMap(
-    nodes: List<BubbleNode>,
+private enum class BubblePopularity { Featured, Popular, Regular }
+
+private data class PositionedPlaceBubble(
+    val place: Place,
+    val centerXPx: Float,
+    val centerYPx: Float,
+    val diameterDp: Int,
+    val diameterPx: Float,
+    val popularity: BubblePopularity
+)
+
+private fun layoutPlaceMapBubbles(
+    places: List<Place>,
     presentPlaceId: Int?,
-    selectedPlaceId: Int?,
-    onSelectPlace: (Int) -> Unit
-) {
-    val imageLoader = rememberNiteflowImageLoader()
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val width = maxWidth
-        val height = maxHeight
-        if (nodes.none { it.place.id == presentPlaceId }) {
-            PresenceDot(modifier = Modifier.align(Alignment.Center))
-        }
-        nodes.forEach { node ->
-            val left = (width.value * node.x / 328f).dp
-            val top = (height.value * node.y / 400f).dp
-            val bubbleSize = (width.value * node.diameter / 328f).dp
-            val levelColor = occupancyColor(node.place.occupancyPct)
-            val ringColor = if (node.place.liveMovementAvailable) NiteflowAccent else openingStatusColor(node.place.isOpenNow)
-            val isPresent = node.place.id == presentPlaceId
-            val isSelected = node.place.id == selectedPlaceId
-            val strokeW = with(LocalDensity.current) { 2.5.dp.toPx() }
-            val showName = node.diameter > 100f
-            val showRatingChip = true
-            val photoUrl = node.place.photoUrl
+    widthPx: Float,
+    heightPx: Float,
+    density: Float
+): List<PositionedPlaceBubble> {
+    if (widthPx <= 0f || heightPx <= 0f) return emptyList()
+    if (places.isEmpty()) return emptyList()
+    val topInset = 16f * density
+    val bottomInset = 76f * density
+    val usableHeight = (heightPx - topInset - bottomInset).coerceAtLeast(1f)
+    val maximumReviews = places.maxOf { it.reviews.coerceAtLeast(0) }
+    val compactTopTen = places.size > 9
 
-            Box(
-                modifier = Modifier
-                    .offset(x = left - bubbleSize / 2, y = top - bubbleSize / 2)
-                    .size(bubbleSize)
-                    .clip(CircleShape)
-                    .clickable { onSelectPlace(node.place.id) }
-            ) {
-                // Occupancy % ring around the bubble
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val r = size.minDimension / 2f - strokeW / 2f
-                    val circumference = 2f * PI.toFloat() * r
-                    val dash = (node.place.occupancyPct / 100f) * circumference
-                    if (node.place.liveMovementAvailable) {
-                        // Live confirmado: progresso rosa proporcional ao retorno real.
-                        drawCircle(color = Color(0xFF2A303B), radius = r, style = Stroke(width = strokeW))
-                        drawArc(
-                            color = NiteflowAccent,
-                            startAngle = -90f,
-                            sweepAngle = (node.place.occupancyPct / 100f) * 360f,
-                            useCenter = false,
-                            style = Stroke(width = strokeW, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                        )
-                    } else {
-                        // Aberto/fechado sem live: o anel representa o horário,
-                        // nunca um percentual inventado.
-                        drawCircle(color = ringColor, radius = r, style = Stroke(width = strokeW))
-                    }
-                }
-
-                // Photo (or fallback gradient)
-                if (photoUrl != null) {
-                    AsyncImage(
-                        model = photoUrl,
-                        imageLoader = imageLoader,
-                        contentDescription = node.place.name,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                    // Dark gradient overlay for text readability
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp)
-                            .clip(CircleShape)
-                            .background(Color.Transparent)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(Color(0xFF2A3340), Color(0xFF161B22)))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            node.place.category.take(1),
-                            color = TabInactive,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                // Present-place indicator (dashed border inside the ring area)
-                if (isPresent) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(0.dp)
-                            .drawBehind {
-                                val dashPx = 8f
-                                val gapPx = 4f
-                                drawCircle(
-                                    color = NiteflowAccent,
-                                    radius = size.minDimension / 2f - 1f,
-                                    style = Stroke(
-                                        width = 2.5.dp.toPx(),
-                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(dashPx, gapPx), 0f)
-                                    )
-                                )
-                            }
-                    )
-                }
-
-                // Rating chip (top-right)
-                if (showRatingChip) {
-                    Surface(
-                        color = Color(0x990D1117),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).offset(x = 2.dp, y = 0.dp).zIndex(3f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = RatingGold, modifier = Modifier.size(9.dp))
-                            Text(
-                                text = formatRating(node.place.rating),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFF2F1ED),
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                // Bottom overlay: name + occupancy%
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = bubbleSize * 0.09f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (true) {
-                        Text(
-                            text = shortMapName(node.place.name),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFF2F1ED),
-                            maxLines = 1,
-                            modifier = Modifier.width(bubbleSize - 14.dp),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                    if (node.place.liveMovementAvailable) Surface(
-                        color = Color(0xD90D1117),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, NiteflowAccent.copy(alpha = 0.78f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                horizontal = if (node.diameter > 90f) 7.dp else 5.dp,
-                                vertical = if (node.diameter > 90f) 2.dp else 1.dp
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(NiteflowAccent))
-                            Text(
-                                text = "${node.place.occupancyPct}%",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFCE9F0),
-                                fontSize = MaterialTheme.typography.bodySmall.fontSize.times(0.9f)
-                            )
-                        }
-                    }
-                }
-            }
+    fun popularityOf(place: Place): BubblePopularity {
+        if (maximumReviews <= 0) return BubblePopularity.Regular
+        val ratio = place.reviews.toFloat() / maximumReviews.toFloat()
+        return when {
+            place.reviews == maximumReviews -> BubblePopularity.Featured
+            ratio >= 0.35f -> BubblePopularity.Popular
+            else -> BubblePopularity.Regular
         }
     }
+
+    fun positioned(place: Place, center: Pair<Float, Float>): PositionedPlaceBubble {
+        val popularity = popularityOf(place)
+        val diameterDp = when {
+            place.id == presentPlaceId -> 112
+            compactTopTen && popularity == BubblePopularity.Featured -> 82
+            compactTopTen && popularity == BubblePopularity.Popular -> 74
+            compactTopTen -> 66
+            popularity == BubblePopularity.Featured -> 100
+            popularity == BubblePopularity.Popular -> 88
+            else -> 76
+        }
+        return PositionedPlaceBubble(
+            place = place,
+            centerXPx = center.first,
+            centerYPx = center.second,
+            diameterDp = diameterDp,
+            diameterPx = diameterDp * density,
+            popularity = popularity
+        )
+    }
+
+    val focus = places.firstOrNull { it.id == presentPlaceId }
+        ?: places.maxByOrNull { it.reviews }
+        ?: places.first()
+    val center = widthPx / 2f to (topInset + usableHeight * 0.51f)
+    if (places.size == 1) return listOf(positioned(focus, center))
+
+    if (compactTopTen && focus.id == presentPlaceId) {
+        // A presença é o ponto focal. As nove posições deixam um corredor
+        // central livre para o halo e o botão de Story, aproveitando as bordas
+        // e a parte inferior do quadro sem sobrepor nomes ou círculos.
+        val surroundingSlots = listOf(
+            widthPx * 0.375f to (topInset + usableHeight * 0.13f),
+            widthPx * 0.625f to (topInset + usableHeight * 0.13f),
+            widthPx * 0.125f to (topInset + usableHeight * 0.13f),
+            widthPx * 0.875f to (topInset + usableHeight * 0.13f),
+            widthPx * 0.14f to (topInset + usableHeight * 0.50f),
+            widthPx * 0.86f to (topInset + usableHeight * 0.50f),
+            widthPx * 0.22f to (topInset + usableHeight * 0.87f),
+            widthPx * 0.50f to (topInset + usableHeight * 0.87f),
+            widthPx * 0.78f to (topInset + usableHeight * 0.87f)
+        )
+        val presenceCenter = widthPx / 2f to (topInset + usableHeight * 0.50f)
+        val others = places.filterNot { it.id == focus.id }.sortedByDescending { it.reviews }
+        return listOf(positioned(focus, presenceCenter)) + others.mapIndexed { index, place ->
+            positioned(place, surroundingSlots[index])
+        }
+    }
+
+    if (places.size <= 9) {
+        val surroundingSlots = listOf(
+            widthPx * 0.19f to (topInset + usableHeight * 0.12f),
+            widthPx * 0.81f to (topInset + usableHeight * 0.12f),
+            widthPx * 0.15f to (topInset + usableHeight * 0.51f),
+            widthPx * 0.85f to (topInset + usableHeight * 0.51f),
+            widthPx * 0.20f to (topInset + usableHeight * 0.88f),
+            widthPx * 0.80f to (topInset + usableHeight * 0.88f),
+            widthPx * 0.50f to (topInset + usableHeight * 0.91f),
+            widthPx * 0.50f to (topInset + usableHeight * 0.05f)
+        )
+        val others = places.filterNot { it.id == focus.id }.sortedByDescending { it.reviews }
+        return listOf(positioned(focus, center)) + others.mapIndexed { index, place ->
+            positioned(place, surroundingSlots[index])
+        }
+    }
+
+    // Em catálogos maiores, usa quatro colunas mantendo todos os lugares na tela.
+    val columns = 4
+    val rows = (places.size + columns - 1) / columns
+    val cellWidth = widthPx / columns
+    val cellHeight = usableHeight / rows
+    val slots = buildList {
+        repeat(rows) { row ->
+            val remaining = places.size - row * columns
+            val items = min(columns, remaining)
+            val startX = (widthPx - items * cellWidth) / 2f + cellWidth / 2f
+            repeat(items) { column -> add(startX + column * cellWidth to topInset + (row + 0.5f) * cellHeight) }
+        }
+    }.toMutableList()
+    val focusSlot = slots.minBy { (x, y) -> (x - center.first) * (x - center.first) + (y - center.second) * (y - center.second) }
+        .also { slots.remove(it) }
+    val others = places.filterNot { it.id == focus.id }.sortedByDescending { it.reviews }
+    return listOf(positioned(focus, focusSlot)) + others.mapIndexed { index, place -> positioned(place, slots[index]) }
 }
 
 @Composable
@@ -2387,6 +3258,8 @@ private fun EventsScreenSurgical(
     onUploadStory: (EventItem, android.net.Uri, android.location.Location) -> Unit,
     onDeleteStory: (EventPhoto, () -> Unit) -> Unit,
     onDeleteEvent: (EventItem) -> Unit,
+    onReportStory: (EventPhoto) -> Unit,
+    onReportEvent: (EventItem) -> Unit,
     onOpenStory: (Int) -> Unit,
     onCloseStory: () -> Unit
 ) {
@@ -2417,14 +3290,12 @@ private fun EventsScreenSurgical(
                 .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 16.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().height(52.dp).padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Novo marcador", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF2F1ED))
-                Box(modifier = Modifier.size(40.dp).clickable { onCancelCreate() }, contentAlignment = Alignment.Center) {
-                    Text("×", style = MaterialTheme.typography.titleLarge, color = Color(0xFF8B93A1))
-                }
+                ChatHeaderAction(Icons.AutoMirrored.Filled.ArrowBack, "Cancelar criação", onCancelCreate)
+                Text("Novo marcador", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = NiteflowTextPrimary)
             }
             LabeledInput("Título", eventTitle, "Ex: Festa, encontro ou ponto do rolê", onTitleChange)
             LabeledInput("Nota (opcional)", eventNote, "Informação para quem estiver por perto", onNoteChange, modifier = Modifier.padding(top = 12.dp))
@@ -2552,10 +3423,10 @@ private fun EventsScreenSurgical(
                             modifier = Modifier.size(58.dp).clip(CircleShape).background(Color(0xFF161B22)).border(2.dp, if (myStories.isNotEmpty()) NiteflowAccent else Color(0xFF38414D), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (myStories.firstOrNull()?.imageUrl != null) AsyncImage(model = myStories.first().imageUrl, contentDescription = "Meus stories", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            if (myStories.firstOrNull()?.imageUrl != null) AsyncImage(model = myStories.first().imageUrl, contentDescription = "Seu story", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             else Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF8B93A1), modifier = Modifier.size(20.dp))
                         }
-                        Text("Meus stories", style = MaterialTheme.typography.labelSmall, color = if (myStories.isNotEmpty()) Color(0xFFF2F1ED) else Color(0xFF6B7280), modifier = Modifier.padding(top = 5.dp), maxLines = 1)
+                        Text("Seu story", style = MaterialTheme.typography.labelSmall, color = if (myStories.isNotEmpty()) NiteflowTextPrimary else NiteflowTextSecondary, modifier = Modifier.padding(top = 5.dp), maxLines = 1)
                     }
                 }
                 items(storyEvents, key = { it.id }) { event ->
@@ -2633,6 +3504,16 @@ private fun EventsScreenSurgical(
                             Surface(color = LiveHigh.copy(alpha = 0.13f), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, LiveHigh.copy(alpha = 0.55f)), modifier = Modifier.align(Alignment.End).padding(top = 9.dp).clickable { eventToDelete = selectedEvent }) {
                                 Text("Excluir evento", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = LiveHigh, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                             }
+                        } else {
+                            Text(
+                                "Denunciar evento",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = NiteflowDanger,
+                                modifier = Modifier.align(Alignment.End).padding(top = 9.dp)
+                                    .clickable { onReportEvent(selectedEvent) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
                         }
                         message?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = RatingGold, modifier = Modifier.padding(top = 5.dp)) }
                     }
@@ -2647,6 +3528,7 @@ private fun EventsScreenSurgical(
                 index = viewingStoryIndex,
                 total = selectedEvent.photos.size,
                 onDelete = if (photo.ownedByMe) ({ onDeleteStory(photo, onCloseStory) }) else null,
+                onReport = if (!photo.ownedByMe) ({ onReportStory(photo) }) else null,
                 onClose = onCloseStory
             )
         }
@@ -2715,14 +3597,38 @@ private fun RealEventMap(
     onOpenEvent: (Int) -> Unit
 ) {
     val context = LocalContext.current
+    var currentZoom by remember { mutableStateOf(15.5) }
     val mapView = remember {
         Configuration.getInstance().userAgentValue = context.packageName
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            zoomController.setVisibility(
+                org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER
+            )
             minZoomLevel = 4.0
             maxZoomLevel = 20.0
             controller.setZoom(15.5)
+            overlayManager.tilesOverlay.apply {
+                // Converte o mapa claro em uma paleta escura neutra. Uma
+                // inversão simples deixava áreas verdes em roxo intenso.
+                setColorFilter(android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                    -0.160f, -0.540f, -0.050f, 0f, 230f,
+                    -0.160f, -0.540f, -0.050f, 0f, 240f,
+                    -0.160f, -0.540f, -0.050f, 0f, 255f,
+                    0f, 0f, 0f, 1f, 0f
+                )))
+                loadingBackgroundColor = AndroidColor.rgb(13, 17, 23)
+                loadingLineColor = AndroidColor.rgb(35, 42, 52)
+            }
+            addMapListener(object : MapListener {
+                override fun onScroll(event: ScrollEvent?): Boolean = false
+
+                override fun onZoom(event: ZoomEvent?): Boolean {
+                    event?.zoomLevel?.let { currentZoom = it }
+                    return false
+                }
+            })
         }
     }
     var initialCenterApplied by remember { mutableStateOf(false) }
@@ -2735,69 +3641,200 @@ private fun RealEventMap(
         }
     }
 
-    AndroidView(
-        factory = { mapView },
-        modifier = Modifier.fillMaxSize(),
-        update = { map ->
-            map.overlays.removeAll { it is Marker }
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier.fillMaxSize(),
+            update = { map ->
+                map.overlays.removeAll { it is Marker || it is Polygon }
 
-            userLocation?.let { location ->
-                val point = GeoPoint(location.latitude, location.longitude)
-                Marker(map).apply {
-                    position = point
-                    title = "Você está aqui"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    icon = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(android.graphics.Color.rgb(76, 141, 255))
-                        setStroke(5, android.graphics.Color.WHITE)
-                        setSize(34, 34)
+                userLocation?.let { location ->
+                    val point = GeoPoint(location.latitude, location.longitude)
+                    Polygon(map).apply {
+                        points = Polygon.pointsAsCircle(point, 80.0)
+                        setFillColor(AndroidColor.argb(35, 76, 141, 255))
+                        setStrokeColor(AndroidColor.argb(180, 76, 141, 255))
+                        setStrokeWidth(2.5f * context.resources.displayMetrics.density)
+                        map.overlays.add(this)
                     }
-                    map.overlays.add(this)
+                    Marker(map).apply {
+                        position = point
+                        title = "Você está aqui"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(AndroidColor.rgb(76, 141, 255))
+                            setStroke(5, AndroidColor.WHITE)
+                            setSize(38, 38)
+                        }
+                        map.overlays.add(this)
+                    }
+                    if (!initialCenterApplied && selectedEventId == null) {
+                        map.controller.setCenter(point)
+                        initialCenterApplied = true
+                    }
                 }
-                if (!initialCenterApplied && selectedEventId == null) {
-                    map.controller.setCenter(point)
-                    initialCenterApplied = true
-                }
-            }
 
-            events.forEach { event ->
-                if (event.latitude == 0.0 && event.longitude == 0.0) return@forEach
-                val selected = event.id == selectedEventId
-                Marker(map).apply {
-                    position = GeoPoint(event.latitude, event.longitude)
-                    title = event.title
-                    snippet = if (event.visibility == "private") "Evento privado" else "Evento público"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    icon = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(if (selected) android.graphics.Color.rgb(255, 79, 112) else android.graphics.Color.rgb(188, 169, 255))
-                        setStroke(if (selected) 7 else 4, android.graphics.Color.WHITE)
-                        setSize(if (selected) 54 else 44, if (selected) 54 else 44)
+                eventMapClusters(events, currentZoom).forEach { cluster ->
+                    val selected = cluster.events.any { it.id == selectedEventId }
+                    val isPrivate = cluster.events.size == 1 && cluster.events.first().visibility == "private"
+                    Marker(map).apply {
+                        position = GeoPoint(cluster.latitude, cluster.longitude)
+                        title = if (cluster.events.size == 1) cluster.events.first().title else "${cluster.events.size} eventos próximos"
+                        snippet = when {
+                            cluster.events.size > 1 -> "Toque para aproximar"
+                            isPrivate -> "Evento privado"
+                            else -> "Evento público"
+                        }
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = eventMapMarker(
+                            context = context,
+                            selected = selected,
+                            privateEvent = isPrivate,
+                            count = cluster.events.size
+                        )
+                        setOnMarkerClickListener { _, currentMap ->
+                            if (cluster.events.size == 1) {
+                                onOpenEvent(cluster.events.first().id)
+                                currentMap.controller.animateTo(position)
+                            } else {
+                                currentMap.controller.animateTo(
+                                    position,
+                                    (currentMap.zoomLevelDouble + 2.0).coerceAtMost(20.0),
+                                    350L
+                                )
+                            }
+                            true
+                        }
+                        map.overlays.add(this)
                     }
-                    setOnMarkerClickListener { _, currentMap ->
-                        onOpenEvent(event.id)
-                        currentMap.controller.animateTo(position)
-                        true
-                    }
-                    map.overlays.add(this)
                 }
-            }
 
-            selectedEventId?.let { id ->
-                events.firstOrNull { it.id == id }?.let { selected ->
-                    map.controller.animateTo(GeoPoint(selected.latitude, selected.longitude))
+                selectedEventId?.let { id ->
+                    events.firstOrNull { it.id == id }?.let { selected ->
+                        map.controller.animateTo(GeoPoint(selected.latitude, selected.longitude))
+                    }
+                }
+                if (!initialCenterApplied && userLocation == null) {
+                    events.firstOrNull { it.latitude != 0.0 || it.longitude != 0.0 }?.let {
+                        map.controller.setCenter(GeoPoint(it.latitude, it.longitude))
+                        initialCenterApplied = true
+                    }
+                }
+                map.invalidate()
+            }
+        )
+
+        Column(
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.End
+        ) {
+            if (userLocation != null) {
+                Surface(
+                    color = NiteflowElevated.copy(alpha = 0.94f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, NiteflowDivider),
+                    modifier = Modifier.size(44.dp).clickable {
+                        mapView.controller.animateTo(
+                            GeoPoint(userLocation.latitude, userLocation.longitude),
+                            17.0,
+                            350L
+                        )
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Navigation,
+                            contentDescription = "Centralizar na minha localização",
+                            tint = PresenceBlue,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             }
-            if (!initialCenterApplied && userLocation == null) {
-                events.firstOrNull()?.let {
-                    map.controller.setCenter(GeoPoint(it.latitude, it.longitude))
-                    initialCenterApplied = true
-                }
-            }
-            map.invalidate()
         }
-    )
+    }
+}
+
+private data class EventMapCluster(
+    val events: List<EventItem>,
+    val latitude: Double,
+    val longitude: Double
+)
+
+private fun eventMapClusters(events: List<EventItem>, zoom: Double): List<EventMapCluster> {
+    val thresholdMeters = when {
+        zoom < 12.0 -> 5_000.0
+        zoom < 14.0 -> 1_500.0
+        zoom < 16.0 -> 350.0
+        zoom < 18.0 -> 90.0
+        else -> 0.0
+    }
+    val groups = mutableListOf<MutableList<EventItem>>()
+    events.filter { it.latitude != 0.0 || it.longitude != 0.0 }.forEach { event ->
+        val group = groups.firstOrNull { current ->
+            val latitude = current.map { it.latitude }.average()
+            val longitude = current.map { it.longitude }.average()
+            DistanceUtils.haversineMeters(latitude, longitude, event.latitude, event.longitude) <= thresholdMeters
+        }
+        if (group == null || thresholdMeters == 0.0) groups += mutableListOf(event) else group += event
+    }
+    return groups.map { group ->
+        EventMapCluster(
+            events = group,
+            latitude = group.map { it.latitude }.average(),
+            longitude = group.map { it.longitude }.average()
+        )
+    }
+}
+
+private fun eventMapMarker(
+    context: android.content.Context,
+    selected: Boolean,
+    privateEvent: Boolean,
+    count: Int
+): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val size = ((if (selected) 58 else 50) * density).toInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val center = size / 2f
+    val outerRadius = center - density
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    paint.color = if (selected) AndroidColor.WHITE else if (privateEvent) AndroidColor.rgb(188, 169, 255) else AndroidColor.rgb(255, 93, 115)
+    canvas.drawCircle(center, center, outerRadius, paint)
+    paint.color = AndroidColor.rgb(13, 17, 23)
+    canvas.drawCircle(center, center, outerRadius - 3.5f * density, paint)
+    paint.color = if (privateEvent) AndroidColor.rgb(116, 92, 180) else AndroidColor.rgb(255, 93, 115)
+    canvas.drawCircle(center, center, outerRadius - 7f * density, paint)
+
+    if (count > 1) {
+        paint.color = AndroidColor.WHITE
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = (if (count > 99) 12 else 14) * density
+        paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        val baseline = center - (paint.ascent() + paint.descent()) / 2f
+        canvas.drawText(if (count > 99) "99+" else count.toString(), center, baseline, paint)
+    } else if (privateEvent) {
+        paint.color = AndroidColor.WHITE
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f * density
+        val body = RectF(center - 6f * density, center - 1f * density, center + 6f * density, center + 8f * density)
+        canvas.drawRoundRect(body, 2f * density, 2f * density, paint)
+        canvas.drawArc(
+            RectF(center - 4.5f * density, center - 8f * density, center + 4.5f * density, center + 2f * density),
+            180f,
+            180f,
+            false,
+            paint
+        )
+    } else {
+        paint.color = AndroidColor.WHITE
+        canvas.drawCircle(center, center, 5f * density, paint)
+    }
+    return BitmapDrawable(context.resources, bitmap)
 }
 
 @Composable
@@ -3109,6 +4146,7 @@ private fun StoryViewerOverlay(
     onPrevious: (() -> Unit)? = null,
     onNext: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.94f))) {
@@ -3136,8 +4174,11 @@ private fun StoryViewerOverlay(
                 Text(photo.time, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (onDelete != null) Text("Excluir", color = Color(0xFFFF879D), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onDelete() })
-                Text("X", color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clickable { onClose() })
+                if (onDelete != null) Text("Excluir", color = NiteflowDanger, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onDelete() }.padding(horizontal = 8.dp, vertical = 12.dp))
+                if (onReport != null) Text("Denunciar", color = NiteflowDanger, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onReport() }.padding(horizontal = 8.dp, vertical = 12.dp))
+                Box(modifier = Modifier.size(44.dp).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                    Text("×", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                }
             }
         }
         AsyncImage(
@@ -3148,8 +4189,8 @@ private fun StoryViewerOverlay(
         )
         if (onPrevious != null || onNext != null) {
             Row(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (onPrevious != null) "‹ Anterior" else "", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(enabled = onPrevious != null) { onPrevious?.invoke() })
-                Text(if (onNext != null) "Próximo ›" else "", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(enabled = onNext != null) { onNext?.invoke() })
+                Text(if (onPrevious != null) "‹ Anterior" else "", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(enabled = onPrevious != null) { onPrevious?.invoke() }.padding(vertical = 12.dp))
+                Text(if (onNext != null) "Próximo ›" else "", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(enabled = onNext != null) { onNext?.invoke() }.padding(vertical = 12.dp))
             }
         }
     }
@@ -3163,6 +4204,7 @@ private fun PlaceStoryViewerOverlay(
     onIndexChange: (Int) -> Unit,
     deleting: Boolean,
     onDelete: (() -> Unit)?,
+    onReport: (() -> Unit)?,
     onClose: () -> Unit
 ) {
     val story = stories.getOrNull(index) ?: return
@@ -3265,7 +4307,16 @@ private fun PlaceStoryViewerOverlay(
                             Text(if (deleting) "Excluindo..." else "Excluir", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp))
                         }
                     }
-                    Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).clickable { onClose() }, contentAlignment = Alignment.Center) {
+                    if (onReport != null) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.clickable { onReport() }
+                        ) {
+                            Text("Denunciar", color = NiteflowDanger, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp))
+                        }
+                    }
+                    Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).clickable { onClose() }, contentAlignment = Alignment.Center) {
                         Text("×", color = Color.White, style = MaterialTheme.typography.titleLarge)
                     }
                 }
@@ -3331,8 +4382,7 @@ private fun FriendsScreenClone(
     onCancel: (SocialRepository.RequestItem) -> Unit,
     onRemove: (SocialRepository.Profile) -> Unit,
     onBlock: (SocialRepository.Profile) -> Unit,
-    onUnblock: (SocialRepository.Profile) -> Unit,
-    onRefresh: () -> Unit,
+    onReport: (SocialRepository.Profile) -> Unit,
     onMarkAllRead: () -> Unit,
     selectedTab: SocialTab,
     onTabChange: (SocialTab) -> Unit,
@@ -3341,7 +4391,6 @@ private fun FriendsScreenClone(
 ) {
     var selectedProfile by remember { mutableStateOf<SocialRepository.Profile?>(null) }
     var confirmAction by remember { mutableStateOf<Pair<String, SocialRepository.Profile>?>(null) }
-    var showBlocked by remember { mutableStateOf(false) }
     val incomingCount = state?.incoming.orEmpty().size
     val unreadCount = friends.sumOf { it.unreadCount }
     val socialListState = rememberLazyListState()
@@ -3349,41 +4398,29 @@ private fun FriendsScreenClone(
     LaunchedEffect(selectedTab, showingSearch) {
         socialListState.scrollToItem(0)
     }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 6.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                Text("Amigos", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF2F1ED))
-                Text("Converse e combine o próximo rolê", style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    color = Color(0xFF1B222C),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(48.dp).clickable { showBlocked = true }
-                ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Lock, contentDescription = "Pessoas bloqueadas", tint = NiteflowTextMuted, modifier = Modifier.size(19.dp)) } }
-                Surface(
-                    color = Color(0xFF1B222C),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(48.dp).clickable { onRefresh() }
-                ) { Box(contentAlignment = Alignment.Center) { Text("↻", color = NiteflowAccent, style = MaterialTheme.typography.titleLarge) } }
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InputBox(
-                value = query,
-                placeholder = "Buscar por nome ou @usuário",
-                onValueChange = onQueryChange,
-                modifier = Modifier.weight(1f)
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = NiteflowSpacing.md, vertical = NiteflowSpacing.sm)) {
+        NiteflowScreenHeader(title = "Amigos", subtitle = "Mensagens e conexões")
+        NiteflowSearchField(
+            value = query,
+            placeholder = "Buscar pessoas",
+            onValueChange = onQueryChange,
+            leadingIcon = Icons.Default.Search,
+            modifier = Modifier.padding(top = NiteflowSpacing.md)
+        )
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = NiteflowAccent,
+                trackColor = Color.Transparent
             )
-            Box(modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1B222C)), contentAlignment = Alignment.Center) {
-                if (isLoading) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = NiteflowAccent)
-                else Icon(Icons.Default.Search, contentDescription = "Buscar usuários", tint = NiteflowAccent, modifier = Modifier.size(18.dp))
-            }
         }
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = RatingGold, modifier = Modifier.padding(top = 6.dp)) }
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = RatingGold, modifier = Modifier.padding(top = NiteflowSpacing.xs)) }
 
         if (query.trim().length < 2) {
-            Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = NiteflowSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.xs)
+            ) {
                 SocialTabButton("Conversas", selectedTab == SocialTab.Conversations, unreadCount, Modifier.weight(1f)) { onTabChange(SocialTab.Conversations) }
                 SocialTabButton("Amigos", selectedTab == SocialTab.Friends, 0, Modifier.weight(1f)) { onTabChange(SocialTab.Friends) }
                 SocialTabButton("Pedidos", selectedTab == SocialTab.Requests, incomingCount, Modifier.weight(1f)) { onTabChange(SocialTab.Requests) }
@@ -3392,8 +4429,8 @@ private fun FriendsScreenClone(
 
         LazyColumn(
             state = socialListState,
-            modifier = Modifier.weight(1f).padding(top = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f).padding(top = NiteflowSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(NiteflowSpacing.xxs),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)
         ) {
             if (query.trim().length >= 2) {
@@ -3414,20 +4451,13 @@ private fun FriendsScreenClone(
                     SocialTab.Conversations -> {
                         val ordered = friends.sortedWith(compareByDescending<Friend> { it.unreadCount > 0 }.thenByDescending { it.lastMessageAt })
                         if (unreadCount > 0) item(key = "unread-summary") {
-                            Surface(
-                                color = NiteflowAccent.copy(alpha = 0.10f),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, NiteflowAccent.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = NiteflowSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("$unreadCount ${if (unreadCount == 1) "mensagem não lida" else "mensagens não lidas"}", style = MaterialTheme.typography.labelMedium, color = Color(0xFFF2F1ED), fontWeight = FontWeight.Bold)
-                                    Text("Marcar como lidas", style = MaterialTheme.typography.labelSmall, color = NiteflowAccent, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(enabled = !isLoading) { onMarkAllRead() }.padding(6.dp))
-                                }
+                                Text("$unreadCount não ${if (unreadCount == 1) "lida" else "lidas"}", style = MaterialTheme.typography.labelMedium, color = NiteflowTextSecondary)
+                                Text("Ler todas", style = MaterialTheme.typography.labelMedium, color = NiteflowAccent, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(enabled = !isLoading) { onMarkAllRead() }.padding(6.dp))
                             }
                         }
                         if (ordered.isEmpty() && !isLoading) item { SocialEmpty("Suas conversas aparecerão aqui quando você adicionar amigos.") }
@@ -3436,7 +4466,7 @@ private fun FriendsScreenClone(
                         }
                     }
                     SocialTab.Friends -> {
-                        item { SectionLabel("${friends.size} amigo(s) · @${state?.me?.username ?: "..."}") }
+                        item { SectionLabel("Todos os amigos · ${friends.size}") }
                         if (friends.isEmpty() && !isLoading) item { SocialEmpty("Você ainda não adicionou amigos. Busque alguém pelo nome ou @usuário.") }
                         items(friends.sortedBy { it.name.lowercase() }, key = { it.uid }) { friend ->
                             FriendRow(
@@ -3480,8 +4510,13 @@ private fun FriendsScreenClone(
             onDismissRequest = { selectedProfile = null },
             title = { Text(profile.displayName) },
             text = { Text("@${profile.username}\n${profile.bio.ifBlank { "Amigo no Niteflow" }}") },
-            confirmButton = { TextButton(onClick = { selectedProfile = null; confirmAction = "remove" to profile }) { Text("Remover amizade") } },
-            dismissButton = { TextButton(onClick = { selectedProfile = null; confirmAction = "block" to profile }) { Text("Bloquear", color = Color(0xFFFF6B7A)) } },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { selectedProfile = null; confirmAction = "remove" to profile }) { Text("Remover") }
+                    TextButton(onClick = { selectedProfile = null; confirmAction = "block" to profile }) { Text("Bloquear", color = NiteflowDanger) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { selectedProfile = null; confirmAction = "report" to profile }) { Text("Denunciar", color = NiteflowDanger) } },
             containerColor = Color(0xFF1B222C),
             titleContentColor = Color(0xFFF2F1ED),
             textContentColor = NiteflowTextMuted
@@ -3490,117 +4525,389 @@ private fun FriendsScreenClone(
     confirmAction?.let { (action, profile) ->
         AlertDialog(
             onDismissRequest = { confirmAction = null },
-            title = { Text(if (action == "block") "Bloquear ${profile.displayName}?" else "Remover amizade?") },
-            text = { Text(if (action == "block") "Vocês não poderão enviar mensagens nem novos pedidos até o desbloqueio." else "A conversa deixará de ficar disponível para ambos.") },
-            confirmButton = { TextButton(onClick = { if (action == "block") onBlock(profile) else onRemove(profile); confirmAction = null }) { Text("Confirmar", color = Color(0xFFFF6B7A)) } },
+            title = { Text(when (action) { "block" -> "Bloquear ${profile.displayName}?"; "report" -> "Denunciar ${profile.displayName}?"; else -> "Remover amizade?" }) },
+            text = { Text(when (action) { "block" -> "Vocês não poderão enviar mensagens nem novos pedidos até o desbloqueio."; "report" -> "A denúncia será enviada para análise. Você também pode bloquear este usuário."; else -> "A conversa deixará de ficar disponível para ambos." }) },
+            confirmButton = { TextButton(onClick = { when (action) { "block" -> onBlock(profile); "report" -> onReport(profile); else -> onRemove(profile) }; confirmAction = null }) { Text("Confirmar", color = NiteflowDanger) } },
             dismissButton = { TextButton(onClick = { confirmAction = null }) { Text("Cancelar") } },
             containerColor = Color(0xFF1B222C), titleContentColor = Color(0xFFF2F1ED), textContentColor = NiteflowTextMuted
         )
-    }
-    if (showBlocked) {
-        Dialog(onDismissRequest = { showBlocked = false }) {
-            Surface(color = Color(0xFF171D25), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, Color(0xFF2A3441)), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Pessoas bloqueadas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED))
-                        Text("Fechar", color = NiteflowAccent, modifier = Modifier.padding(12.dp).clickable { showBlocked = false })
-                    }
-                    if (state?.blocked.orEmpty().isEmpty()) SocialEmpty("Você não bloqueou ninguém.")
-                    state?.blocked.orEmpty().forEach { profile ->
-                        SocialProfileRow(profile) { CompactSocialAction("Desbloquear", false) { onUnblock(profile) } }
-                    }
-                }
-            }
-        }
     }
 }
 
 @Composable
 private fun SocialTabButton(label: String, selected: Boolean, count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(
-        color = if (selected) NiteflowAccent.copy(alpha = 0.16f) else Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, if (selected) NiteflowAccent else Color(0xFF26303C)),
-        modifier = modifier.height(48.dp).clickable { onClick() }
-    ) {
-        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxSize()) {
-            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (selected) NiteflowAccent else NiteflowTextMuted)
-            if (count > 0) {
-                Box(modifier = Modifier.padding(start = 5.dp).size(19.dp).clip(CircleShape).background(NiteflowAccent), contentAlignment = Alignment.Center) {
-                    Text(if (count > 99) "99+" else count.toString(), style = MaterialTheme.typography.labelSmall, color = NiteflowBackground, fontWeight = FontWeight.Black)
-                }
-            }
-        }
-    }
+    NiteflowSegment(label = label, selected = selected, count = count, modifier = modifier, onClick = onClick)
 }
 
 @Composable
 private fun ConversationRow(friend: Friend, onClick: () -> Unit) {
     val online = friend.lastSeenAt?.let { Duration.between(it, java.time.Instant.now()).toMinutes() <= 2 } == true
-    Surface(color = Color.Transparent, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { onClick() }) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-            SocialAvatar(friend.name, friend.photoUrl, friend.lastSeenAt)
+    Surface(color = Color.Transparent, modifier = Modifier.fillMaxWidth().clickable { onClick() }) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SocialAvatar(friend.name, friend.photoUrl, friend.lastSeenAt, avatarSize = 54.dp)
             Column(modifier = Modifier.weight(1f)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(friend.name, style = MaterialTheme.typography.labelLarge, fontWeight = if (friend.unreadCount > 0) FontWeight.ExtraBold else FontWeight.Bold, color = Color(0xFFF2F1ED), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    friend.lastMessageAt?.let { Text(relativeEventTime(it), style = MaterialTheme.typography.labelSmall, color = if (friend.unreadCount > 0) NiteflowAccent else NiteflowTextMuted) }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = friend.lastMessage?.let { if (friend.lastMessageFromMe) "Você: $it" else it } ?: if (online) "Online agora" else "Inicie uma conversa",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (friend.unreadCount > 0) Color(0xFFE5E7EB) else NiteflowTextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (friend.unreadCount > 0) Box(modifier = Modifier.size(22.dp).clip(CircleShape).background(NiteflowAccent), contentAlignment = Alignment.Center) {
-                        Text(if (friend.unreadCount > 99) "99+" else friend.unreadCount.toString(), style = MaterialTheme.typography.labelSmall, color = NiteflowBackground, fontWeight = FontWeight.Black)
-                    }
-                }
+                Text(friend.name, style = MaterialTheme.typography.bodyMedium, fontWeight = if (friend.unreadCount > 0) FontWeight.Bold else FontWeight.Medium, color = NiteflowTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val preview = friend.lastMessage?.let { if (friend.lastMessageFromMe) "Você: $it" else it }
+                    ?: if (online) "Online agora" else "Inicie uma conversa"
+                val time = friend.lastMessageAt?.let(::relativeEventTime)
+                Text(
+                    text = if (time == null) preview else "$preview · $time",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (friend.unreadCount > 0) NiteflowTextPrimary else NiteflowTextSecondary,
+                    fontWeight = if (friend.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
             }
+            if (friend.unreadCount > 0) Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(NiteflowAccent))
         }
     }
 }
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF2F1ED), modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+    Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
 }
 
 @Composable
 private fun SocialEmpty(text: String) {
-    Surface(color = Color(0xFF161B22), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Color(0xFF26303C)), modifier = Modifier.fillMaxWidth()) {
-        Text(text, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
-    }
+    NiteflowEmptyState(title = "Nada por aqui", message = text)
 }
 
 @Composable
 private fun SocialProfileRow(profile: SocialRepository.Profile, action: @Composable () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SocialAvatar(profile.displayName, profile.avatarUrl, profile.lastSeenAt)
         Column(modifier = Modifier.weight(1f)) {
-            Text(profile.displayName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("@${profile.username}${profile.bio.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}", style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(profile.displayName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = NiteflowTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("@${profile.username}${profile.bio.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         action()
     }
 }
 
 @Composable
-private fun SocialAvatar(name: String, photoUrl: String?, lastSeenAt: java.time.Instant?) {
+private fun SocialAvatar(name: String, photoUrl: String?, lastSeenAt: java.time.Instant?, avatarSize: Dp = 42.dp) {
     val online = lastSeenAt?.let { Duration.between(it, java.time.Instant.now()).toMinutes() <= 2 } == true
-    Box(modifier = Modifier.size(42.dp)) {
+    Box(modifier = Modifier.size(avatarSize)) {
         AsyncImage(model = photoUrl, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape).background(colorFromName(name)))
         if (photoUrl.isNullOrBlank()) Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(name.take(1), color = Color.White, fontWeight = FontWeight.Bold) }
-        Box(modifier = Modifier.align(Alignment.BottomEnd).size(11.dp).clip(CircleShape).background(if (online) Color(0xFF4CFF9A) else Color(0xFF4A5260)).border(2.dp, NiteflowBackground, CircleShape))
+        if (online) Box(modifier = Modifier.align(Alignment.BottomEnd).size(11.dp).clip(CircleShape).background(NiteflowSuccess).border(2.dp, NiteflowBackground, CircleShape))
     }
 }
 
 @Composable
 private fun CompactSocialAction(label: String, filled: Boolean, onClick: () -> Unit) {
-    Surface(color = if (filled) NiteflowAccent else Color(0xFF232B36), shape = RoundedCornerShape(9.dp), border = if (filled) null else BorderStroke(1.dp, Color(0xFF313B48)), modifier = Modifier.clickable { onClick() }) {
-        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (filled) NiteflowBackground else Color(0xFFE5E7EB), modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp))
+    Surface(color = if (filled) NiteflowAccent else NiteflowElevated, shape = MaterialTheme.shapes.small, border = if (filled) null else BorderStroke(1.dp, NiteflowDivider), modifier = Modifier.heightIn(min = 44.dp).clickable { onClick() }) {
+        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = if (filled) NiteflowBackground else NiteflowTextPrimary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    blocked: List<SocialRepository.Profile>,
+    accountEmail: String?,
+    isLoading: Boolean,
+    message: String?,
+    onBack: () -> Unit,
+    onUnblock: (SocialRepository.Profile) -> Unit,
+    onDeleteAccount: () -> Unit
+) {
+    val uriHandler = LocalUriHandler.current
+    var showDeleteAccount by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NiteflowBackground)
+            .padding(horizontal = NiteflowSpacing.md, vertical = NiteflowSpacing.sm)
+    ) {
+        NiteflowScreenHeader(
+            title = "Configurações",
+            subtitle = "Conta, privacidade e segurança",
+            navigation = {
+                ChatHeaderAction(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onBack)
+            }
+        )
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().padding(top = NiteflowSpacing.sm).height(2.dp),
+                color = NiteflowAccent,
+                trackColor = Color.Transparent
+            )
+        }
+        message?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = RatingGold,
+                modifier = Modifier.padding(top = NiteflowSpacing.sm)
+            )
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(top = NiteflowSpacing.lg),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = NiteflowSpacing.xl)
+        ) {
+            item {
+                Surface(
+                    color = NiteflowSurfaceAlt,
+                    shape = RoundedCornerShape(NiteflowRadii.card),
+                    border = BorderStroke(1.dp, NiteflowDivider),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = NiteflowSpacing.md, vertical = NiteflowSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(NiteflowRadii.control)).background(NiteflowAccent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = NiteflowAccent, modifier = Modifier.size(20.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sua conta, do seu jeito", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                            Text("Privacidade, segurança e controle de dados", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            item {
+                Text(
+                    "Privacidade",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NiteflowTextSecondary,
+                    modifier = Modifier.padding(
+                        start = NiteflowSpacing.xs,
+                        end = NiteflowSpacing.xs,
+                        top = NiteflowSpacing.lg,
+                        bottom = NiteflowSpacing.xs
+                    )
+                )
+            }
+            item {
+                Surface(
+                    color = NiteflowElevated,
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, NiteflowDivider),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        SettingsLinkRow(
+                            title = "Política de privacidade",
+                            subtitle = "Como dados e localização são tratados",
+                            icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = PresenceBlue, modifier = Modifier.size(19.dp)) },
+                            onClick = { uriHandler.openUri("https://niteflow-legal.weberson-desenvolved.chatgpt.site/privacy") }
+                        )
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NiteflowDivider))
+                        SettingsLinkRow(
+                            title = "Termos de uso",
+                            subtitle = "Regras de segurança e moderação",
+                            icon = { Icon(Icons.Default.Flag, contentDescription = null, tint = PresenceBlue, modifier = Modifier.size(19.dp)) },
+                            onClick = { uriHandler.openUri("https://niteflow-legal.weberson-desenvolved.chatgpt.site/terms") }
+                        )
+                    }
+                }
+            }
+            item {
+                if (blocked.isEmpty() && !isLoading) {
+                    Surface(
+                        color = NiteflowElevated,
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, NiteflowDivider),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = NiteflowSpacing.md, vertical = NiteflowSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(NiteflowRadii.control)).background(NiteflowBackground),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = NiteflowTextPrimary, modifier = Modifier.size(18.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Pessoas bloqueadas", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                                Text("Nenhuma pessoa bloqueada", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp))
+                            }
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(NiteflowSuccess))
+                        }
+                    }
+                } else {
+                    Surface(
+                        color = NiteflowElevated,
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, NiteflowDivider),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(NiteflowSpacing.md)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)) {
+                                Box(
+                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(NiteflowRadii.control)).background(NiteflowBackground),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = NiteflowTextPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Pessoas bloqueadas", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                                    Text("${blocked.size} ${if (blocked.size == 1) "pessoa bloqueada" else "pessoas bloqueadas"}", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp))
+                                }
+                            }
+                            Text(
+                                "Pessoas bloqueadas não podem enviar mensagens nem pedidos de amizade.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NiteflowTextSecondary,
+                                modifier = Modifier.padding(top = NiteflowSpacing.sm, bottom = NiteflowSpacing.xs)
+                            )
+                            blocked.forEachIndexed { index, profile ->
+                                if (index > 0) Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NiteflowDivider))
+                                SocialProfileRow(profile) {
+                                    CompactSocialAction("Desbloquear", false) { onUnblock(profile) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Text(
+                    "Conta",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NiteflowTextSecondary,
+                    modifier = Modifier.padding(start = NiteflowSpacing.xs, end = NiteflowSpacing.xs, top = NiteflowSpacing.lg, bottom = NiteflowSpacing.xs)
+                )
+            }
+            item {
+                accountEmail?.let { email ->
+                    Surface(
+                        color = NiteflowElevated,
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, NiteflowDivider),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(NiteflowSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(NiteflowRadii.control)).background(NiteflowBackground),
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Icons.Default.Person, contentDescription = null, tint = PresenceBlue, modifier = Modifier.size(19.dp)) }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Conta conectada", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                                Text(email, style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(NiteflowSuccess))
+                        }
+                    }
+                }
+            }
+            item {
+                Surface(
+                    color = NiteflowDanger.copy(alpha = 0.06f),
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, NiteflowDanger.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth().padding(top = NiteflowSpacing.xs).clickable(enabled = !isLoading) { showDeleteAccount = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(NiteflowSpacing.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(NiteflowRadii.control)).background(NiteflowDanger.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) { Text("!", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NiteflowDanger) }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Excluir conta", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowDanger)
+                            Text("Remove seus dados permanentemente", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        Text("›", style = MaterialTheme.typography.titleLarge, color = NiteflowDanger)
+                    }
+                }
+            }
+        }
+    }
+    if (showDeleteAccount) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAccount = false },
+            title = { Text("Excluir sua conta?", color = NiteflowTextPrimary) },
+            text = { Text("Essa ação é permanente e não pode ser desfeita.", color = NiteflowTextSecondary) },
+            confirmButton = { TextButton(onClick = { showDeleteAccount = false; onDeleteAccount() }) { Text("Excluir definitivamente", color = NiteflowDanger) } },
+            dismissButton = { TextButton(onClick = { showDeleteAccount = false }) { Text("Cancelar") } },
+            containerColor = NiteflowElevated
+        )
+    }
+}
+
+@Composable
+private fun SettingsLinkRow(
+    title: String,
+    subtitle: String,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = NiteflowSpacing.md, vertical = NiteflowSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(NiteflowRadii.control)).background(NiteflowBackground),
+            contentAlignment = Alignment.Center
+        ) { icon() }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", style = MaterialTheme.typography.titleLarge, color = NiteflowTextMuted)
+    }
+}
+
+@Composable
+private fun ProfileNavigationRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = NiteflowElevated,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, NiteflowDivider),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(NiteflowSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)
+        ) {
+            Box(
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(NiteflowBackground),
+                contentAlignment = Alignment.Center
+            ) { icon() }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp))
+            }
+            Text("›", style = MaterialTheme.typography.titleLarge, color = NiteflowTextMuted)
+        }
     }
 }
 
@@ -3608,26 +4915,48 @@ private fun CompactSocialAction(label: String, filled: Boolean, onClick: () -> U
 private fun ProfileScreenClone(
     events: List<EventItem>,
     friendCount: Int,
+    storyCount: Int,
     profile: AppUserProfile,
-    authenticatedUser: AuthenticatedUser,
     onSaveProfile: (AppUserProfile) -> Unit,
     onSignOut: () -> Unit,
+    hasDeveloperAccess: Boolean,
     onNavigateTo: (RootScreen) -> Unit
 ) {
     val myEvents = events.filter { it.creatorId == currentUserId }
     var showSignOutConfirmation by remember { mutableStateOf(false) }
+    var showEditProfile by remember { mutableStateOf(false) }
+    var draftName by remember(profile.name) { mutableStateOf(profile.name) }
+    var draftBio by remember(profile.bio) { mutableStateOf(profile.bio) }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 16.dp),
+            .padding(start = NiteflowSpacing.md, end = NiteflowSpacing.md, top = NiteflowSpacing.sm, bottom = NiteflowSpacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        NiteflowScreenHeader(
+            title = "Perfil",
+            subtitle = "Seu espaço no Niteflow",
+            modifier = Modifier.padding(bottom = NiteflowSpacing.xs),
+            actions = {
+                NiteflowIconAction(
+                    icon = Icons.Default.Settings,
+                    contentDescription = "Abrir configurações",
+                    onClick = { onNavigateTo(RootScreen.Settings) },
+                    size = 40.dp
+                )
+            }
+        )
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(76.dp)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Color(0xFF2A3340), Color(0xFF161B22))))
+                .background(Brush.linearGradient(listOf(NiteflowSurfaceAlt, NiteflowElevated)))
+                .clickable {
+                    draftName = profile.name
+                    draftBio = profile.bio
+                    showEditProfile = true
+                }
                 .drawBehind {
                     val dashPx = 8f
                     val gapPx = 4f
@@ -3645,72 +4974,59 @@ private fun ProfileScreenClone(
             if (profile.photoUri != null) {
                 AsyncImage(model = profile.photoUri, contentDescription = "Foto do perfil", modifier = Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
             } else {
-                Text(profile.name.take(1), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF2F1ED))
+                Text(profile.name.take(1), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = NiteflowTextPrimary)
             }
         }
-        Text(profile.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF2F1ED), modifier = Modifier.padding(top = 8.dp))
-        Text(profile.bio, style = MaterialTheme.typography.bodyMedium, color = NiteflowTextMuted, modifier = Modifier.padding(top = 2.dp))
-
-        authenticatedUser.email?.let { email ->
-            Surface(
-                color = Color(0xFF182129),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, Color(0xFF2A3542)),
-                modifier = Modifier.padding(top = 10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(LiveLow))
-                    Text(
-                        email,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFAAB3BF),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        Surface(color = Color(0xFF161B22), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
-            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                StatBlock("Eventos", myEvents.size.toString())
-                StatBlock("Amigos", friendCount.toString())
-                StatBlock("Stories", "3")
-            }
-        }
-
+        Text(profile.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = NiteflowTextPrimary, modifier = Modifier.padding(top = NiteflowSpacing.xs))
+        Text(profile.bio.ifBlank { "Descubra lugares e pessoas perto de você." }, style = MaterialTheme.typography.bodyMedium, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
         Surface(
-            color = Color(0xFF161B22),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, Color(0xFF28313D)),
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp).clickable { onNavigateTo(RootScreen.Developer) }
+            color = NiteflowSurfaceAlt,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, NiteflowDivider),
+            modifier = Modifier.padding(top = NiteflowSpacing.sm).heightIn(min = 40.dp).clickable {
+                draftName = profile.name
+                draftBio = profile.bio
+                showEditProfile = true
+            }
         ) {
-            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF17231F)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("</>", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = LiveLow)
-                }
-                Column(modifier = Modifier.weight(1f).padding(start = 11.dp)) {
-                    Text("Modo desenvolvedor", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED))
-                    Text("APIs, áreas mapeadas e dados salvos", style = MaterialTheme.typography.bodySmall, color = Color(0xFF7C8694), modifier = Modifier.padding(top = 2.dp))
-                }
-                Text("›", style = MaterialTheme.typography.titleLarge, color = Color(0xFF566170))
+            Row(
+                modifier = Modifier.padding(horizontal = NiteflowSpacing.sm, vertical = NiteflowSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Default.Edit, contentDescription = null, tint = NiteflowAccent, modifier = Modifier.size(16.dp))
+                Text("Editar perfil", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = NiteflowTextPrimary)
             }
         }
 
+        Row(modifier = Modifier.fillMaxWidth().padding(top = NiteflowSpacing.md), horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.xs)) {
+            listOf("Eventos" to myEvents.size, "Amigos" to friendCount, "Stories" to storyCount).forEach { (label, count) ->
+                Surface(
+                    color = NiteflowElevated,
+                    shape = RoundedCornerShape(NiteflowRadii.card),
+                    border = BorderStroke(1.dp, NiteflowDivider),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    StatBlock(label, count.toString())
+                }
+            }
+        }
+
+        if (hasDeveloperAccess) {
+            ProfileNavigationRow(
+                icon = { Text("</>", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = LiveLow) },
+                title = "Modo desenvolvedor",
+                subtitle = "APIs, áreas mapeadas e dados salvos",
+                onClick = { onNavigateTo(RootScreen.Developer) },
+                modifier = Modifier.padding(top = NiteflowSpacing.sm)
+            )
+        }
+
         Surface(
-            color = Color(0xFF1B171B),
-            shape = RoundedCornerShape(16.dp),
+            color = NiteflowAccent.copy(alpha = 0.08f),
+            shape = RoundedCornerShape(NiteflowRadii.card),
             border = BorderStroke(1.dp, NiteflowAccent.copy(alpha = 0.28f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = NiteflowSpacing.md)
                 .clickable { showSignOutConfirmation = true }
         ) {
             Row(
@@ -3719,7 +5035,7 @@ private fun ProfileScreenClone(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text("Conta Google", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED))
+                    Text("Conta Google", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
                     Text("Sair desta conta", style = MaterialTheme.typography.bodySmall, color = NiteflowAccent, modifier = Modifier.padding(top = 2.dp))
                 }
                 Text("›", style = MaterialTheme.typography.titleLarge, color = NiteflowAccent)
@@ -3727,9 +5043,19 @@ private fun ProfileScreenClone(
         }
 
         Column(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
-            Text("Meus eventos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED))
+            Text("Meus eventos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
             if (myEvents.isEmpty()) {
-                Text("Você ainda não criou nenhum evento. Toque em \"Novo\" na aba Eventos.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6B7280), modifier = Modifier.padding(top = 8.dp))
+                Surface(
+                    color = NiteflowElevated,
+                    shape = RoundedCornerShape(NiteflowRadii.card),
+                    border = BorderStroke(1.dp, NiteflowDivider),
+                    modifier = Modifier.fillMaxWidth().padding(top = NiteflowSpacing.sm)
+                ) {
+                    Column(modifier = Modifier.padding(NiteflowSpacing.md)) {
+                        Text("Seu próximo encontro começa aqui", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                        Text("Você ainda não criou nenhum evento. Toque em \"Novo\" na aba Eventos.", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 3.dp))
+                    }
+                }
             } else {
                 myEvents.forEach { event ->
                     Column(
@@ -3748,6 +5074,62 @@ private fun ProfileScreenClone(
                 }
             }
         }
+    }
+
+    if (showEditProfile) {
+        AlertDialog(
+            onDismissRequest = { showEditProfile = false },
+            title = { Text("Editar perfil", color = NiteflowTextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)) {
+                    Text("Escolha como você quer aparecer no Niteflow.", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextSecondary)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = draftName,
+                        onValueChange = { draftName = it.take(40) },
+                        label = { Text("Nome") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = NiteflowTextPrimary),
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NiteflowAccent,
+                            unfocusedBorderColor = NiteflowDivider,
+                            focusedLabelColor = NiteflowAccent,
+                            unfocusedLabelColor = NiteflowTextSecondary,
+                            focusedTextColor = NiteflowTextPrimary,
+                            unfocusedTextColor = NiteflowTextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = draftBio,
+                        onValueChange = { draftBio = it.take(120) },
+                        label = { Text("Bio") },
+                        minLines = 2,
+                        maxLines = 3,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = NiteflowTextPrimary),
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NiteflowAccent,
+                            unfocusedBorderColor = NiteflowDivider,
+                            focusedLabelColor = NiteflowAccent,
+                            unfocusedLabelColor = NiteflowTextSecondary,
+                            focusedTextColor = NiteflowTextPrimary,
+                            unfocusedTextColor = NiteflowTextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = draftName.trim().isNotEmpty(),
+                    onClick = {
+                        onSaveProfile(profile.copy(name = draftName.trim(), bio = draftBio.trim()))
+                        showEditProfile = false
+                    }
+                ) { Text("Salvar", color = NiteflowAccent) }
+            },
+            dismissButton = { TextButton(onClick = { showEditProfile = false }) { Text("Cancelar", color = NiteflowTextSecondary) } },
+            containerColor = NiteflowElevated
+        )
     }
 
     if (showSignOutConfirmation) {
@@ -3780,9 +5162,10 @@ private fun ProfileScreenClone(
 
 private enum class DeveloperPanel(val label: String) {
     Summary("Resumo"),
-    APIs("APIs"),
+    APIs("Outscraper"),
     Areas("Áreas"),
-    Places("Lugares")
+    Places("Simulador"),
+    DeadZone("Zona morta")
 }
 
 @Composable
@@ -3791,16 +5174,31 @@ private fun SurgicalDeveloperScreen(
     areaStats: List<SupabaseClient.AreaStat>,
     liveMovementStats: SupabaseClient.LiveMovementStats?,
     apiCallStats: SupabaseClient.ApiCallStats?,
+    recentOutscraperPlaces: List<DeveloperClient.OutscraperPlaceHistory>,
     deadZonePlaceIds: Set<String>,
+    outscraperCallsEnabled: Boolean,
+    simulatedPlace: Place?,
+    simulatedPresenceConfirmed: Boolean,
+    simulationMessage: String?,
     isLoading: Boolean,
+    statusMessage: String?,
+    isUpdatingOutscraper: Boolean,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onOutscraperCallsEnabledChange: (Boolean) -> Unit,
+    onSimulateAtPlace: (Place) -> Unit,
+    onStopSimulation: () -> Unit,
     onSendToDeadZone: (String) -> Unit,
-    onDeleteArea: (String) -> Unit
+    onRemoveFromDeadZone: (String) -> Unit,
+    onDeleteArea: (String) -> Unit,
+    onRetryArea: (SupabaseClient.AreaStat) -> Unit
 ) {
     var panel by remember { mutableStateOf(DeveloperPanel.Summary) }
     var areaToDelete by remember { mutableStateOf<SupabaseClient.AreaStat?>(null) }
+    var selectedAreaKey by remember { mutableStateOf<String?>(null) }
     var placeToDeadZone by remember { mutableStateOf<Place?>(null) }
+    var placeToRestore by remember { mutableStateOf<Place?>(null) }
+    var placeQuery by remember { mutableStateOf("") }
     val totalCalls = (apiCallStats?.googleTotal ?: 0) + (apiCallStats?.outscraperTotal ?: 0)
     val totalErrors = (apiCallStats?.googleErrors ?: 0) + (apiCallStats?.outscraperErrors ?: 0)
     val successfulCalls = (totalCalls - totalErrors).coerceAtLeast(0)
@@ -3811,15 +5209,7 @@ private fun SurgicalDeveloperScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Surface(
-                color = Color(0xFF1A2029),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(36.dp).clickable { onBack() }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("‹", style = MaterialTheme.typography.headlineSmall, color = Color(0xFFAAB2BE))
-                }
-            }
+            ChatHeaderAction(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onBack)
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text("</>", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = LiveLow)
@@ -3827,9 +5217,7 @@ private fun SurgicalDeveloperScreen(
                 }
                 Text("Dados reais · Supabase e provedores", style = MaterialTheme.typography.labelSmall, color = Color(0xFF6F7A88))
             }
-            Surface(color = Color(0xFF173126), shape = RoundedCornerShape(999.dp), modifier = Modifier.clickable { onRefresh() }) {
-                Text("DEV", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = LiveLow, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
-            }
+            ChatHeaderAction(Icons.Default.Refresh, "Atualizar dados", onRefresh)
         }
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF202833)))
 
@@ -3864,6 +5252,57 @@ private fun SurgicalDeveloperScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
+                        Surface(
+                            color = if (simulatedPlace == null) NiteflowElevated else PresenceBlue.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(17.dp),
+                            border = BorderStroke(1.dp, if (simulatedPlace == null) NiteflowDivider else PresenceBlue.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(13.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    Box(
+                                        modifier = Modifier.size(34.dp).clip(CircleShape).background(PresenceBlue.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = PresenceBlue, modifier = Modifier.size(17.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Localização de teste", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                                        Text(
+                                            when {
+                                                simulatedPlace == null -> "Inativa · escolha um lugar na aba Simulador"
+                                                simulatedPresenceConfirmed -> "Presença confirmada em ${simulatedPlace.name}"
+                                                simulationMessage != null -> "Falha: $simulationMessage"
+                                                else -> "Confirmando presença em ${simulatedPlace.name}..."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = when {
+                                                simulatedPlace == null -> NiteflowTextSecondary
+                                                simulatedPresenceConfirmed -> NiteflowSuccess
+                                                simulationMessage != null -> NiteflowDanger
+                                                else -> PresenceBlue
+                                            },
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (simulatedPlace != null) {
+                                    Surface(
+                                        color = NiteflowDanger.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, NiteflowDanger.copy(alpha = 0.5f)),
+                                        modifier = Modifier.align(Alignment.End).padding(top = 10.dp).clickable(onClick = onStopSimulation)
+                                    ) {
+                                        Text("Encerrar simulação", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NiteflowDanger, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                                    }
+                                }
+                            }
+                        }
+                }
+                statusMessage?.let { message -> item { DeveloperStatusCard(message, onRefresh) } }
+                item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DeveloperMetricCard("Chamadas", totalCalls.toString(), "$successfulCalls com sucesso", Color(0xFF72A5FF), Modifier.weight(1f))
                         DeveloperMetricCard("Erros", totalErrors.toString(), "provedores", LiveHigh, Modifier.weight(1f))
@@ -3872,7 +5311,7 @@ private fun SurgicalDeveloperScreen(
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DeveloperMetricCard("Áreas mapeadas", areaStats.size.toString(), "${areaStats.count { it.status != "mapped" }} pendentes", Color(0xFFBCA9FF), Modifier.weight(1f))
-                        DeveloperMetricCard("Lugares salvos", places.size.toString(), "banco remoto", LiveLow, Modifier.weight(1f))
+                        DeveloperMetricCard("Zona morta", deadZonePlaceIds.size.toString(), "chamadas bloqueadas", LiveHigh, Modifier.weight(1f))
                     }
                 }
                 item {
@@ -3901,8 +5340,48 @@ private fun SurgicalDeveloperScreen(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 13.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                statusMessage?.let { message -> item { DeveloperStatusCard(message, onRefresh) } }
                 item { DeveloperApiCard("Google", apiCallStats?.googleTotal ?: 0, apiCallStats?.googleErrors ?: 0, Color(0xFF72A5FF), apiCallStats?.lastAt) }
                 item { DeveloperApiCard("Outscraper", apiCallStats?.outscraperTotal ?: 0, apiCallStats?.outscraperErrors ?: 0, Color(0xFFFF7E67), apiCallStats?.lastAt) }
+                item {
+                    Surface(
+                        color = NiteflowElevated,
+                        shape = RoundedCornerShape(17.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (outscraperCallsEnabled) NiteflowSuccess.copy(alpha = 0.45f)
+                            else NiteflowDanger.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Chamadas da Outscraper",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NiteflowTextPrimary
+                                )
+                                Text(
+                                    if (outscraperCallsEnabled) "Ativadas · novas consultas permitidas"
+                                    else "Bloqueadas · usando somente dados salvos",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (outscraperCallsEnabled) NiteflowSuccess else NiteflowDanger,
+                                    modifier = Modifier.padding(top = 3.dp)
+                                )
+                            }
+                            Switch(
+                                checked = outscraperCallsEnabled,
+                                enabled = !isUpdatingOutscraper,
+                                onCheckedChange = onOutscraperCallsEnabledChange
+                            )
+                        }
+                    }
+                }
                 item {
                     Surface(color = Color(0xFF151B23), shape = RoundedCornerShape(17.dp), border = BorderStroke(1.dp, Color(0xFF27313D))) {
                         Column(modifier = Modifier.padding(13.dp)) {
@@ -3914,17 +5393,74 @@ private fun SurgicalDeveloperScreen(
                         }
                     }
                 }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Últimos lugares consultados",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NiteflowTextPrimary
+                            )
+                            Text(
+                                "Histórico agregado por local",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NiteflowTextMuted,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        Text(
+                            "${recentOutscraperPlaces.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = NiteflowTextSecondary
+                        )
+                    }
+                }
+                if (recentOutscraperPlaces.isEmpty()) {
+                    item { DeveloperEmptyCard("Nenhum lugar foi consultado pela Outscraper ainda.") }
+                } else {
+                    items(recentOutscraperPlaces, key = { it.placeId }) { history ->
+                        DeveloperOutscraperPlaceRow(history)
+                    }
+                }
             }
 
             DeveloperPanel.Areas -> LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 13.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                statusMessage?.let { message -> item { DeveloperStatusCard(message, onRefresh) } }
                 if (areaStats.isEmpty()) {
-                    item { DeveloperEmptyCard("Nenhuma área mapeada ainda.") }
+                    item { DeveloperEmptyCard(if (statusMessage == null) "Nenhuma área mapeada ainda." else "As áreas não puderam ser carregadas.") }
                 } else {
+                    item {
+                        DeveloperAreasMap(
+                            areas = areaStats,
+                            selectedAreaKey = selectedAreaKey,
+                            onSelectArea = { selectedAreaKey = it.areaKey },
+                            onDeleteArea = { areaToDelete = it }
+                        )
+                    }
+                    item {
+                        Text(
+                            "${areaStats.size} pesquisa(s) · ${areaStats.sumOf { it.placesCount }} retornos",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NiteflowTextSecondary,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                        )
+                    }
                     items(areaStats, key = { it.areaKey }) { area ->
-                        AreaRow(area = area, onDelete = { areaToDelete = area })
+                        AreaRow(
+                            area = area,
+                            selected = selectedAreaKey == area.areaKey,
+                            onSelect = { selectedAreaKey = area.areaKey },
+                            onRetry = { onRetryArea(area) },
+                            onDelete = { areaToDelete = area }
+                        )
                     }
                 }
             }
@@ -3933,10 +5469,23 @@ private fun SurgicalDeveloperScreen(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 13.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
+                item {
+                        NiteflowSearchField(
+                            value = placeQuery,
+                            placeholder = "Buscar lugar para simular",
+                            onValueChange = { placeQuery = it },
+                            leadingIcon = Icons.Default.Search
+                        )
+                }
                 if (places.isEmpty()) {
                     item { DeveloperEmptyCard("Nenhum lugar salvo ainda.") }
                 } else {
-                    items(places, key = { it.placeId.ifBlank { it.id.toString() } }) { place ->
+                    val visiblePlaces = places.filter { place ->
+                        placeQuery.isBlank() || place.name.contains(placeQuery.trim(), ignoreCase = true) ||
+                            place.category.contains(placeQuery.trim(), ignoreCase = true)
+                    }
+                    if (visiblePlaces.isEmpty()) item { DeveloperEmptyCard("Nenhum lugar encontrado.") }
+                    items(visiblePlaces, key = { it.placeId.ifBlank { it.id.toString() } }) { place ->
                         Surface(color = Color(0xFF151B23), shape = RoundedCornerShape(17.dp), border = BorderStroke(1.dp, Color(0xFF27313D))) {
                             Column(modifier = Modifier.padding(11.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3950,11 +5499,85 @@ private fun SurgicalDeveloperScreen(
                                 val inDeadZone = place.placeId in deadZonePlaceIds
                                 Text(if (inDeadZone) "ZONA MORTA" else if (place.liveMovementAvailable) "AO VIVO" else "SALVO", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = if (inDeadZone) LiveHigh else if (place.liveMovementAvailable) LiveLow else Color(0xFF8792A0))
                             }
-                            if (place.placeId !in deadZonePlaceIds) {
-                                Surface(color = LiveHigh.copy(alpha = 0.14f), shape = RoundedCornerShape(9.dp), border = BorderStroke(1.dp, LiveHigh.copy(alpha = 0.55f)), modifier = Modifier.align(Alignment.End).padding(top = 8.dp).clickable { placeToDeadZone = place }) {
-                                    Text("Enviar para zona morta", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LiveHigh, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                                if (place.latitude != 0.0 && place.longitude != 0.0) {
+                                    Surface(
+                                        color = PresenceBlue.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(9.dp),
+                                        border = BorderStroke(1.dp, PresenceBlue.copy(alpha = 0.55f)),
+                                        modifier = Modifier.clickable { onSimulateAtPlace(place) }
+                                    ) {
+                                        Text(
+                                            if (simulatedPlace?.placeId == place.placeId) "SIMULANDO" else "Testar aqui",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PresenceBlue,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                }
+                                if (place.placeId !in deadZonePlaceIds) {
+                                    Surface(color = LiveHigh.copy(alpha = 0.14f), shape = RoundedCornerShape(9.dp), border = BorderStroke(1.dp, LiveHigh.copy(alpha = 0.55f)), modifier = Modifier.padding(start = 7.dp).clickable { placeToDeadZone = place }) {
+                                        Text("Zona morta", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LiveHigh, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                                    }
+                                } else {
+                                    Surface(color = LiveLow.copy(alpha = 0.14f), shape = RoundedCornerShape(9.dp), border = BorderStroke(1.dp, LiveLow.copy(alpha = 0.55f)), modifier = Modifier.padding(start = 7.dp).clickable { placeToRestore = place }) {
+                                        Text("Retirar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LiveLow, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                                    }
                                 }
                             }
+                            }
+                        }
+                    }
+                }
+            }
+
+            DeveloperPanel.DeadZone -> {
+                val deadZonePlaces = places.filter { it.placeId in deadZonePlaceIds }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 13.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    item {
+                        Text(
+                            "${deadZonePlaces.size} lugar(es) sem novas chamadas ao vivo",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NiteflowTextSecondary,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (deadZonePlaces.isEmpty()) {
+                        item { DeveloperEmptyCard("Nenhum lugar está na zona morta.") }
+                    } else {
+                        items(deadZonePlaces, key = { it.placeId }) { place ->
+                            Surface(
+                                color = Color(0xFF151B23),
+                                shape = RoundedCornerShape(17.dp),
+                                border = BorderStroke(1.dp, LiveHigh.copy(alpha = 0.32f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(LiveHigh.copy(alpha = 0.12f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = LiveHigh, modifier = Modifier.size(15.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f).padding(horizontal = 9.dp)) {
+                                        Text(place.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(place.category, style = MaterialTheme.typography.labelSmall, color = NiteflowTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Surface(
+                                        color = LiveLow.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(9.dp),
+                                        border = BorderStroke(1.dp, LiveLow.copy(alpha = 0.55f)),
+                                        modifier = Modifier.clickable { placeToRestore = place }
+                                    ) {
+                                        Text("Retirar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LiveLow, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -3968,7 +5591,13 @@ private fun SurgicalDeveloperScreen(
             onDismissRequest = { areaToDelete = null },
             containerColor = NiteflowSurface,
             title = { Text("Excluir área?", color = Color(0xFFF2F1ED), style = MaterialTheme.typography.titleMedium) },
-            text = { Text("Isso removerá ${area.placesCount} lugar(es) e os dados associados à área ${area.areaKey}.", color = NiteflowTextMuted, style = MaterialTheme.typography.bodyMedium) },
+            text = {
+                Text(
+                    "Isso apagará a pesquisa ${area.areaKey}, removerá o vínculo com ${area.placesCount} lugar(es) e excluirá definitivamente os locais que não pertencem a outra área.",
+                    color = NiteflowTextMuted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
             confirmButton = {
                 Surface(color = LiveHigh, shape = RoundedCornerShape(10.dp), modifier = Modifier.clickable { onDeleteArea(area.areaKey); areaToDelete = null }) {
                     Text("Excluir", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
@@ -3992,6 +5621,21 @@ private fun SurgicalDeveloperScreen(
                 }
             },
             dismissButton = { Text("Cancelar", color = NiteflowTextMuted, modifier = Modifier.clickable { placeToDeadZone = null }.padding(10.dp)) }
+        )
+    }
+
+    placeToRestore?.let { place ->
+        AlertDialog(
+            onDismissRequest = { placeToRestore = null },
+            containerColor = NiteflowSurface,
+            title = { Text("Retirar da zona morta?", color = NiteflowTextPrimary, style = MaterialTheme.typography.titleMedium) },
+            text = { Text("${place.name} voltará a poder fazer consultas de movimento ao vivo.", color = NiteflowTextMuted, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                Surface(color = LiveLow, shape = RoundedCornerShape(10.dp), modifier = Modifier.clickable { onRemoveFromDeadZone(place.placeId); placeToRestore = null }) {
+                    Text("Reativar chamadas", color = Color(0xFF07120D), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                }
+            },
+            dismissButton = { Text("Cancelar", color = NiteflowTextMuted, modifier = Modifier.clickable { placeToRestore = null }.padding(10.dp)) }
         )
     }
 }
@@ -4041,9 +5685,139 @@ private fun DeveloperApiCard(provider: String, calls: Int, errors: Int, color: C
 }
 
 @Composable
+private fun DeveloperOutscraperPlaceRow(history: DeveloperClient.OutscraperPlaceHistory) {
+    val lastQueried = remember(history.lastQueriedAt) {
+        history.lastQueriedAt?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    }
+    val lastLive = remember(history.lastLiveAt) {
+        history.lastLiveAt?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    }
+    Surface(
+        color = NiteflowElevated,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            when {
+                history.outscraperDisabled -> NiteflowDanger.copy(alpha = 0.45f)
+                history.everHadLive -> NiteflowSuccess.copy(alpha = 0.36f)
+                else -> NiteflowDivider
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(11.dp))
+                        .background(if (history.everHadLive) NiteflowSuccess.copy(alpha = 0.14f) else NiteflowSurfaceAlt),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.LocationOn,
+                        contentDescription = null,
+                        tint = if (history.everHadLive) NiteflowSuccess else NiteflowTextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        history.placeName,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = NiteflowTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        lastQueried?.let { "Última consulta ${relativeEventTime(it)}" } ?: "Data da consulta indisponível",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NiteflowTextMuted,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                Surface(color = NiteflowSurfaceAlt, shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        "${history.queryCount}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = NiteflowTextPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(7.dp).clip(CircleShape).background(
+                        if (history.everHadLive) NiteflowSuccess else NiteflowWarning
+                    )
+                )
+                Text(
+                    if (history.everHadLive) {
+                        lastLive?.let { "Já retornou ao vivo · ${relativeEventTime(it)}" } ?: "Já retornou movimento ao vivo"
+                    } else {
+                        "Ainda não retornou movimento ao vivo"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (history.everHadLive) NiteflowSuccess else NiteflowWarning,
+                    modifier = Modifier.weight(1f)
+                )
+                if (history.outscraperDisabled) {
+                    Text(
+                        "ZONA MORTA",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NiteflowDanger
+                    )
+                } else if (history.lastStatus == "error") {
+                    Text(
+                        "ÚLTIMA FALHOU",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = NiteflowDanger
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DeveloperEmptyCard(text: String) {
     Surface(color = Color(0xFF151B23), shape = RoundedCornerShape(17.dp), border = BorderStroke(1.dp, Color(0xFF27313D)), modifier = Modifier.fillMaxWidth()) {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF66717F), textAlign = TextAlign.Center, modifier = Modifier.padding(22.dp))
+    }
+}
+
+@Composable
+private fun DeveloperStatusCard(message: String, onRetry: () -> Unit) {
+    Surface(
+        color = NiteflowWarning.copy(alpha = 0.1f),
+        shape = RoundedCornerShape(NiteflowRadii.card),
+        border = BorderStroke(1.dp, NiteflowWarning.copy(alpha = 0.42f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(NiteflowSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(NiteflowSpacing.sm)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Dados incompletos", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NiteflowWarning)
+                Text(message, style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp))
+            }
+            Surface(
+                color = NiteflowElevated,
+                shape = RoundedCornerShape(NiteflowRadii.control),
+                modifier = Modifier.clickable(onClick = onRetry)
+            ) {
+                Text("Tentar novamente", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = NiteflowTextPrimary, modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp))
+            }
+        }
     }
 }
 
@@ -4171,6 +5945,9 @@ private fun DeveloperScreen(
                         areaStats.forEach { area ->
                             AreaRow(
                                 area = area,
+                                selected = false,
+                                onSelect = { },
+                                onRetry = { },
                                 onDelete = { areaToDelete = area }
                             )
                         }
@@ -4272,8 +6049,221 @@ private fun StatRow(label: String, value: String, valueColor: Color = Color(0xFF
 }
 
 @Composable
+private fun DeveloperAreasMap(
+    areas: List<SupabaseClient.AreaStat>,
+    selectedAreaKey: String?,
+    onSelectArea: (SupabaseClient.AreaStat) -> Unit,
+    onDeleteArea: (SupabaseClient.AreaStat) -> Unit
+) {
+    val context = LocalContext.current
+    val validAreas = remember(areas) {
+        areas.filter { it.centerLat != 0.0 || it.centerLng != 0.0 }
+    }
+    val selectedArea = areas.firstOrNull { it.areaKey == selectedAreaKey }
+    val mapView = remember {
+        Configuration.getInstance().userAgentValue = context.packageName
+        MapView(context).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            zoomController.setVisibility(
+                org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER
+            )
+            minZoomLevel = 3.0
+            maxZoomLevel = 20.0
+            overlayManager.tilesOverlay.apply {
+                setColorFilter(android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                    -0.160f, -0.540f, -0.050f, 0f, 230f,
+                    -0.160f, -0.540f, -0.050f, 0f, 240f,
+                    -0.160f, -0.540f, -0.050f, 0f, 255f,
+                    0f, 0f, 0f, 1f, 0f
+                )))
+                loadingBackgroundColor = AndroidColor.rgb(13, 17, 23)
+                loadingLineColor = AndroidColor.rgb(35, 42, 52)
+            }
+        }
+    }
+    val areaSignature = remember(validAreas) {
+        validAreas.joinToString("|") { "${it.areaKey}:${it.centerLat}:${it.centerLng}" }
+    }
+
+    DisposableEffect(mapView) {
+        mapView.onResume()
+        onDispose {
+            mapView.onPause()
+            mapView.onDetach()
+        }
+    }
+
+    LaunchedEffect(mapView, areaSignature) {
+        if (validAreas.isEmpty()) return@LaunchedEffect
+        delay(150)
+        if (validAreas.size == 1) {
+            mapView.controller.setCenter(GeoPoint(validAreas.first().centerLat, validAreas.first().centerLng))
+            mapView.controller.setZoom(14.5)
+        } else {
+            val bounds = org.osmdroid.util.BoundingBox(
+                validAreas.maxOf { it.centerLat },
+                validAreas.maxOf { it.centerLng },
+                validAreas.minOf { it.centerLat },
+                validAreas.minOf { it.centerLng }
+            )
+            mapView.zoomToBoundingBox(bounds, true, 72)
+        }
+    }
+
+    LaunchedEffect(selectedAreaKey) {
+        selectedArea?.let {
+            mapView.controller.animateTo(GeoPoint(it.centerLat, it.centerLng), null, 300L)
+        }
+    }
+
+    Surface(
+        color = NiteflowElevated,
+        shape = RoundedCornerShape(17.dp),
+        border = BorderStroke(1.dp, NiteflowDivider),
+        modifier = Modifier.fillMaxWidth().height(340.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AndroidView(
+                factory = { mapView },
+                modifier = Modifier.fillMaxSize(),
+                update = { map ->
+                    map.overlays.removeAll { it is Marker || it is Polygon }
+
+                    selectedArea?.takeIf { it.centerLat != 0.0 || it.centerLng != 0.0 }?.let { area ->
+                        Polygon(map).apply {
+                            points = Polygon.pointsAsCircle(
+                                GeoPoint(area.centerLat, area.centerLng),
+                                area.radiusMeters.toDouble()
+                            )
+                            setFillColor(AndroidColor.argb(35, 114, 165, 255))
+                            setStrokeColor(AndroidColor.argb(210, 114, 165, 255))
+                            setStrokeWidth(2.5f * context.resources.displayMetrics.density)
+                            map.overlays.add(this)
+                        }
+                    }
+
+                    validAreas.forEach { area ->
+                        Marker(map).apply {
+                            position = GeoPoint(area.centerLat, area.centerLng)
+                            title = area.areaKey
+                            snippet = "${area.placesCount} lugar(es) retornado(s)"
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            icon = developerAreaMapMarker(
+                                context = context,
+                                placesCount = area.placesCount,
+                                status = area.status,
+                                selected = area.areaKey == selectedAreaKey
+                            )
+                            setOnMarkerClickListener { marker, currentMap ->
+                                onSelectArea(area)
+                                marker.showInfoWindow()
+                                currentMap.controller.animateTo(marker.position)
+                                true
+                            }
+                            map.overlays.add(this)
+                        }
+                    }
+                    map.invalidate()
+                }
+            )
+
+            Surface(
+                color = NiteflowSurface.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, NiteflowDivider),
+                modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
+            ) {
+                Text(
+                    "Toque em um ponto para ver a área",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NiteflowTextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+
+            selectedArea?.let { area ->
+                Surface(
+                    color = NiteflowSurface.copy(alpha = 0.97f),
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.dp, PresenceBlue.copy(alpha = 0.55f)),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(9.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(area.areaKey, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${area.placesCount} lugares · raio ${area.radiusMeters / 1000.0} km",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NiteflowTextSecondary
+                            )
+                        }
+                        Surface(
+                            color = NiteflowDanger.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(9.dp),
+                            border = BorderStroke(1.dp, NiteflowDanger.copy(alpha = 0.55f)),
+                            modifier = Modifier.clickable { onDeleteArea(area) }
+                        ) {
+                            Text(
+                                "Apagar",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = NiteflowDanger,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun developerAreaMapMarker(
+    context: android.content.Context,
+    placesCount: Int,
+    status: String,
+    selected: Boolean
+): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val size = ((if (selected) 58 else 50) * density).toInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val center = size / 2f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val statusColor = when (status) {
+        "mapped" -> AndroidColor.rgb(114, 165, 255)
+        "mapping" -> AndroidColor.rgb(255, 190, 92)
+        "failed" -> AndroidColor.rgb(255, 93, 115)
+        else -> AndroidColor.rgb(135, 146, 160)
+    }
+
+    paint.color = if (selected) AndroidColor.WHITE else statusColor
+    canvas.drawCircle(center, center, center - density, paint)
+    paint.color = AndroidColor.rgb(13, 17, 23)
+    canvas.drawCircle(center, center, center - 4.5f * density, paint)
+    paint.color = statusColor
+    canvas.drawCircle(center, center, center - 8f * density, paint)
+
+    paint.color = AndroidColor.WHITE
+    paint.textAlign = Paint.Align.CENTER
+    paint.textSize = (if (placesCount > 99) 11 else 14) * density
+    paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+    val baseline = center - (paint.ascent() + paint.descent()) / 2f
+    canvas.drawText(placesCount.coerceAtMost(999).toString(), center, baseline, paint)
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+@Composable
 private fun AreaRow(
     area: SupabaseClient.AreaStat,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onRetry: () -> Unit,
     onDelete: () -> Unit
 ) {
     val statusColor = when (area.status) {
@@ -4286,7 +6276,10 @@ private fun AreaRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .border(0.5.dp, CardBorder, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) PresenceBlue.copy(alpha = 0.10f) else Color.Transparent)
+            .border(if (selected) 1.dp else 0.5.dp, if (selected) PresenceBlue else CardBorder, RoundedCornerShape(10.dp))
+            .clickable(onClick = onSelect)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -4308,14 +6301,35 @@ private fun AreaRow(
                 color = NiteflowTextMuted
             )
         }
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .clickable { onDelete() },
-            contentAlignment = Alignment.Center
+        if (area.status == "mapping" || area.status == "failed") {
+            Surface(
+                color = LiveMedium.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, LiveMedium.copy(alpha = 0.45f)),
+                modifier = Modifier.padding(end = 7.dp).clickable(onClick = onRetry)
+            ) {
+                Text(
+                    "Tentar",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = LiveMedium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+        }
+        Surface(
+            color = NiteflowDanger.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, NiteflowDanger.copy(alpha = 0.45f)),
+            modifier = Modifier.clickable { onDelete() }
         ) {
-            Text("🗑", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Apagar",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = NiteflowDanger,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
         }
     }
 }
@@ -4338,6 +6352,7 @@ private fun PlaceDetailsOverlay(
     onOpenPlaceChat: () -> Unit
 ) {
     val imageLoader = rememberNiteflowImageLoader()
+    val currentContext = LocalContext.current
     Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable { onClose() }) {
         Column(
             modifier = Modifier
@@ -4395,13 +6410,11 @@ private fun PlaceDetailsOverlay(
                     }
                 }
                 Text(place.liveMovementLabel ?: "Movimento ao vivo", style = MaterialTheme.typography.bodyMedium, color = NiteflowAccent, modifier = Modifier.padding(top = 5.dp))
-            } else {
-                Text("Movimento ao vivo indisponível", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NiteflowTextMuted)
             }
             Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(place.name, style = MaterialTheme.typography.titleLarge, color = Color(0xFFF2F1ED))
-                    Text("${place.category} . ${place.distance} . ${place.closesAt}", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextMuted, modifier = Modifier.padding(top = 2.dp))
+                    Text("${place.category} · ${place.distance} · ${place.closesAt}", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextMuted, modifier = Modifier.padding(top = 2.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
@@ -4411,27 +6424,35 @@ private fun PlaceDetailsOverlay(
                         modifier = Modifier.clickable { onToggleFavorite() }
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = if (isFavorite) RatingGold else NiteflowTextMuted, modifier = Modifier.size(14.dp))
-                            Text(if (isFavorite) "Favorito" else "Favoritar", color = if (isFavorite) RatingGold else NiteflowTextMuted, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.Star, contentDescription = null, tint = if (isFavorite) RatingGold else NiteflowTextPrimary, modifier = Modifier.size(14.dp))
+                            Text(if (isFavorite) "Favorito" else "Favoritar", color = if (isFavorite) RatingGold else NiteflowTextPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Text("X", color = NiteflowTextMuted, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clickable { onClose() })
+                    Box(modifier = Modifier.size(44.dp).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                        Text("×", color = NiteflowTextMuted, style = MaterialTheme.typography.titleLarge)
+                    }
                 }
             }
             Text(
-                "${formatReviews(place.reviews)} avaliacoes . " +
-                    if (place.liveMovementAvailable) "${place.occupancyPct}% ao vivo" else "movimento ao vivo indisponível",
+                if (place.liveMovementAvailable) "${formatReviews(place.reviews)} avaliações · ${place.occupancyPct}% ao vivo"
+                    else "${formatReviews(place.reviews)} avaliações",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (place.liveMovementAvailable) NiteflowAccent else NiteflowTextMuted,
                 modifier = Modifier
                     .padding(top = 12.dp)
                     .clickable(enabled = (verifiedStoryCount ?: 0) > 0) { onOpenStories() }
             )
+            PlacePeopleSection(
+                isPresent = presentPlaceId == place.id,
+                people = anonymousPeople,
+                onOpenPerson = onOpenAnonChat,
+                onOpenPlaceChat = onOpenPlaceChat
+            )
             OpeningHoursSection(place)
             PopularTimesSection(place = place, dayIdx = dayIdx, onDayChange = onDayChange)
             Text(
                 text = (verifiedStoryCount ?: place.stories).let { count ->
-                    if (count > 0) "$count stories agora neste lugar" else "Nenhum story ainda - seja o primeiro a mostrar como esta aqui"
+                    if (count > 0) "$count stories agora neste lugar" else "Nenhum story ainda · seja o primeiro a mostrar como está aqui"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = NiteflowTextMuted,
@@ -4442,7 +6463,11 @@ private fun PlaceDetailsOverlay(
                     color = Color.Transparent,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.5.dp, CardBorder),
-                    modifier = Modifier.weight(1f).clickable { }
+                    modifier = Modifier.weight(1f).clickable {
+                        val label = android.net.Uri.encode(place.name)
+                        val uri = android.net.Uri.parse("geo:${place.latitude},${place.longitude}?q=${place.latitude},${place.longitude}($label)")
+                        runCatching { currentContext.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -4451,7 +6476,7 @@ private fun PlaceDetailsOverlay(
                     ) {
                         Icon(Icons.Default.Navigation, contentDescription = null, tint = Color(0xFFF2F1ED), modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tracar rota", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Color(0xFFF2F1ED))
+                        Text("Traçar rota", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = NiteflowTextPrimary)
                     }
                 }
                 if (presentPlaceId == place.id) {
@@ -4468,63 +6493,67 @@ private fun PlaceDetailsOverlay(
                                 Icon(Icons.Default.Lock, contentDescription = null, tint = TabInactive, modifier = Modifier.size(13.dp))
                                 Text("Story bloqueado", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = TabInactive)
                             }
-                            Text("Disponivel so quando voce estiver aqui", style = MaterialTheme.typography.bodySmall, color = Color(0xFF6B7280), textAlign = TextAlign.Center)
+                            Text("Disponível somente quando você estiver aqui", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, textAlign = TextAlign.Center)
                         }
                     }
                 }
             }
-            Text("Conversas privadas aqui", style = MaterialTheme.typography.titleMedium, color = Color(0xFFF2F1ED), modifier = Modifier.padding(top = 10.dp))
-            Text("Anonimo - quem voce chamar nao ve seu nome, e voce nao ve o dela. Nao precisa ser amigo.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF5B6472), modifier = Modifier.padding(top = 2.dp))
-            if (presentPlaceId == place.id) {
-                if (anonymousPeople.isEmpty()) {
-                    Text("Ninguem mais por aqui agora pra conversar.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6B7280), modifier = Modifier.padding(top = 10.dp))
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        anonymousPeople.forEach { person ->
-                            Surface(
-                                color = Color.Transparent,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.5.dp, CardBorder),
-                                modifier = Modifier.fillMaxWidth().clickable { onOpenAnonChat(person) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Box(modifier = Modifier.size(26.dp).clip(CircleShape).background(Color(0xFF1F2630)), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Person, contentDescription = null, tint = NiteflowTextMuted, modifier = Modifier.size(13.dp))
-                                        }
-                                        Text(person.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Color(0xFFF2F1ED))
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = NiteflowAccent, modifier = Modifier.size(13.dp))
-                                        Text("Conversar", style = MaterialTheme.typography.labelMedium, color = NiteflowAccent, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
+        }
+    }
+}
+
+@Composable
+private fun PlacePeopleSection(
+    isPresent: Boolean,
+    people: List<PresenceSyncClient.AnonymousPerson>,
+    onOpenPerson: (PresenceSyncClient.AnonymousPerson) -> Unit,
+    onOpenPlaceChat: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 2.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Pessoas aqui agora", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+                Text("Só foto e gênero · nomes e perfis ficam ocultos", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp))
+            }
+            if (isPresent) {
+                Surface(color = LiveLow.copy(alpha = 0.14f), shape = RoundedCornerShape(999.dp)) {
+                    Text("${people.size} online", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LiveLow, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                }
+            }
+        }
+        when {
+            !isPresent -> Surface(color = NiteflowSurfaceAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 9.dp)) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = TabInactive, modifier = Modifier.size(16.dp))
+                    Text("Disponível quando você estiver neste local", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary)
+                }
+            }
+            people.isEmpty() -> Surface(color = NiteflowElevated, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(top = 9.dp)) {
+                Row(modifier = Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.People, contentDescription = null, tint = NiteflowTextMuted, modifier = Modifier.size(19.dp))
+                    Text("Quando alguém chegar, aparecerá aqui sem revelar o nome.", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, modifier = Modifier.weight(1f))
+                }
+            }
+            else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp, horizontal = 2.dp)) {
+                items(people, key = { it.id }) { person ->
+                    Column(modifier = Modifier.width(82.dp).clickable { onOpenPerson(person) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        AnonymousAvatar(person, 64.dp)
+                        Text(person.genderLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary, modifier = Modifier.padding(top = 6.dp), maxLines = 1)
+                        Text(if (person.relationship == "friend") "Amigo" else if (person.relationship == "outgoing") "Enviado" else "Conversar", style = MaterialTheme.typography.labelSmall, color = NiteflowAccent, maxLines = 1)
                     }
                 }
-                Surface(
-                    color = Color.Transparent,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.5.dp, CardBorder),
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clickable { onOpenPlaceChat() }
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = Color(0xFFF2F1ED), modifier = Modifier.size(15.dp))
-                        Text("Chat do local", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Color(0xFFF2F1ED), modifier = Modifier.padding(start = 6.dp))
-                    }
-                }
-            } else {
-                Surface(color = Color(0xFF1F2630), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Text("Disponivel so quando voce estiver aqui", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF5B6472), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp))
+            }
+        }
+        if (isPresent) {
+            Surface(
+                color = Color.Transparent,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CardBorder),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clickable { onOpenPlaceChat() }
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = NiteflowTextPrimary, modifier = Modifier.size(15.dp))
+                    Text("Chat do local", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = NiteflowTextPrimary, modifier = Modifier.padding(start = 6.dp))
                 }
             }
         }
@@ -4533,6 +6562,17 @@ private fun PlaceDetailsOverlay(
 
 @Composable
 private fun OpeningHoursSection(place: Place) {
+    var expanded by remember(place.placeId) { mutableStateOf(false) }
+    val todayPrefix = when (java.time.LocalDate.now().dayOfWeek) {
+        java.time.DayOfWeek.MONDAY -> "segunda-feira"
+        java.time.DayOfWeek.TUESDAY -> "terça-feira"
+        java.time.DayOfWeek.WEDNESDAY -> "quarta-feira"
+        java.time.DayOfWeek.THURSDAY -> "quinta-feira"
+        java.time.DayOfWeek.FRIDAY -> "sexta-feira"
+        java.time.DayOfWeek.SATURDAY -> "sábado"
+        java.time.DayOfWeek.SUNDAY -> "domingo"
+    }
+    val todayHours = place.openingHours.firstOrNull { it.startsWith(todayPrefix, ignoreCase = true) }
     Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -4552,8 +6592,18 @@ private fun OpeningHoursSection(place: Place) {
         if (place.openingHours.isEmpty()) {
             Text("Horários não informados pelo local.", style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, modifier = Modifier.padding(top = 6.dp))
         } else {
-            place.openingHours.forEach { hours ->
+            val visibleHours = if (expanded) place.openingHours else listOf(todayHours ?: place.openingHours.first())
+            visibleHours.forEach { hours ->
                 Text(hours, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, modifier = Modifier.padding(top = 4.dp))
+            }
+            if (place.openingHours.size > 1) {
+                Text(
+                    if (expanded) "Mostrar menos" else "Ver todos os horários",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = NiteflowAccent,
+                    modifier = Modifier.clickable { expanded = !expanded }.padding(top = 8.dp, bottom = 4.dp)
+                )
             }
         }
     }
@@ -4570,7 +6620,7 @@ private fun PopularTimesSection(place: Place, dayIdx: Int, onDayChange: (Int) ->
     val showingLive = place.liveMovementAvailable && dayIdx == todayIdx
     Column(modifier = Modifier.padding(top = 14.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Horarios de pico", style = MaterialTheme.typography.titleMedium, color = Color(0xFFF2F1ED))
+            Text("Horários de pico", style = MaterialTheme.typography.titleMedium, color = NiteflowTextPrimary)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(if (showingLive) NiteflowAccent else NiteflowTextMuted))
                 Text(if (showingLive) "Ao vivo" else "Histórico real", style = MaterialTheme.typography.labelMedium, color = if (showingLive) NiteflowAccent else NiteflowTextMuted)
@@ -4586,7 +6636,7 @@ private fun PopularTimesSection(place: Place, dayIdx: Int, onDayChange: (Int) ->
                     Text(
                         day,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (index == dayIdx) NiteflowBackground else if (index == 4) Color(0xFFF2F1ED) else Color(0xFF6B7280),
+                        color = if (index == dayIdx) NiteflowBackground else if (index == todayIdx) NiteflowTextPrimary else NiteflowTextSecondary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -4616,13 +6666,15 @@ private fun PopularTimesSection(place: Place, dayIdx: Int, onDayChange: (Int) ->
                 }
             }
         }
-        Text(
-            if (showingLive) (place.liveMovementLabel ?: "Movimento em tempo real: ${place.occupancyPct}%")
-            else if (points.isNotEmpty()) "Histórico real do Popular Times" else "Sem histórico disponível",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (showingLive) NiteflowAccent else NiteflowTextMuted,
-            modifier = Modifier.padding(top = 10.dp)
-        )
+        if (showingLive || points.isNotEmpty()) {
+            Text(
+                if (showingLive) (place.liveMovementLabel ?: "Movimento em tempo real: ${place.occupancyPct}%")
+                else "Histórico real do Popular Times",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (showingLive) NiteflowAccent else NiteflowTextMuted,
+                modifier = Modifier.padding(top = 10.dp)
+            )
+        }
     }
 }
 
@@ -4635,42 +6687,54 @@ private fun NotificationsOverlay(
     onDismiss: (Int) -> Unit,
     onMarkAllRead: () -> Unit
 ) {
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable { onClose() }) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(0.72f)
-                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                .background(Color(0xFF161B22))
-                .padding(horizontal = 18.dp, vertical = 16.dp)
-                .clickable(enabled = false) {}
+    var timeRefresh by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            timeRefresh = System.currentTimeMillis()
+        }
+    }
+    Column(modifier = Modifier.fillMaxSize().background(NiteflowBackground)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Notificacoes", style = MaterialTheme.typography.titleLarge, color = Color(0xFFF2F1ED))
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (notifications.any { !it.read }) {
-                        Text("Marcar lidas", color = NiteflowTextMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clickable { onMarkAllRead() })
-                    }
-                    Text("X", color = NiteflowTextMuted, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clickable { onClose() })
-                }
+            ChatHeaderAction(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onClose)
+            Text("Notificações", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary, modifier = Modifier.weight(1f))
+            if (notifications.any { !it.read }) {
+                Text(
+                    "Marcar lidas",
+                    color = NiteflowAccent,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable(onClick = onMarkAllRead).padding(horizontal = 12.dp, vertical = 14.dp)
+                )
             }
-            if (notifications.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Nenhuma notificacao por aqui.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6B7280))
-                }
-            } else {
-                LazyColumn(modifier = Modifier.padding(top = 12.dp)) {
-                    items(notifications) { notification ->
-                        NotificationRow(
-                            notification = notification,
-                            placePhotoUrl = places.firstOrNull {
-                                it.id == notification.placeId || it.placeId == notification.remotePlaceId
-                            }?.photoUrl,
-                            onOpen = { onOpen(notification) },
-                            onDismiss = { onDismiss(notification.id) }
-                        )
-                    }
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NiteflowDivider))
+        if (notifications.isEmpty()) {
+            NiteflowEmptyState(
+                title = "Tudo em dia",
+                message = "Novas mensagens e atividades aparecerão aqui.",
+                modifier = Modifier.padding(top = 48.dp)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = NiteflowSpacing.sm),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = NiteflowSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(notifications, key = { it.id }) { notification ->
+                    NotificationRow(
+                        notification = notification,
+                        timeRefresh = timeRefresh,
+                        placePhotoUrl = places.firstOrNull {
+                            it.id == notification.placeId || it.placeId == notification.remotePlaceId
+                        }?.photoUrl,
+                        onOpen = { onOpen(notification) },
+                        onDismiss = { onDismiss(notification.id) }
+                    )
                 }
             }
         }
@@ -4679,11 +6743,15 @@ private fun NotificationsOverlay(
 
 @Composable
 private fun AnonymousContactOverlay(
-    label: String,
+    person: PresenceSyncClient.AnonymousPerson,
     placeName: String,
     onStartChat: () -> Unit,
+    onAddFriend: () -> Unit,
+    onBlock: () -> Unit,
+    onReport: () -> Unit,
     onClose: () -> Unit
 ) {
+    var confirmBlock by remember(person.id) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -4715,28 +6783,9 @@ private fun AnonymousContactOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(NiteflowAccent, Color(0xFF6D8BFF))))
-                        .padding(2.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF202833)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label.take(1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF2F1ED))
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(LiveLow)
-                            .border(2.dp, Color(0xFF151A22), CircleShape)
-                    )
-                }
+                AnonymousAvatar(person, 52.dp)
                 Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text("Pessoa anônima", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF2F1ED))
+                    Text(person.genderLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF2F1ED))
                     Text(
                         "No mesmo local agora · identidade protegida",
                         style = MaterialTheme.typography.bodySmall,
@@ -4745,26 +6794,46 @@ private fun AnonymousContactOverlay(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(color = Color(0xFF20262F), shape = RoundedCornerShape(12.dp), modifier = Modifier.clickable { onClose() }) {
-                    Text("×", style = MaterialTheme.typography.titleMedium, color = Color(0xFF8993A1), modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                Box(modifier = Modifier.size(44.dp).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                    Text("×", style = MaterialTheme.typography.titleLarge, color = NiteflowTextMuted)
                 }
             }
             Surface(
                 color = Color(0xFF10151C),
                 shape = RoundedCornerShape(15.dp),
-                border = BorderStroke(1.dp, Color(0xFF252E39)),
+                border = BorderStroke(1.dp, NiteflowDivider),
                 modifier = Modifier.fillMaxWidth().padding(top = 15.dp)
             ) {
                 Row(modifier = Modifier.padding(13.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFF72A5FF), modifier = Modifier.size(13.dp))
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = PresenceBlue, modifier = Modifier.size(13.dp))
                     Text(
-                        "A conversa começa sem revelar nomes ou perfis. Ela fica disponível apenas enquanto os dois estiverem com presença válida em ${placeName.ifBlank { "este local" }}.",
+                        "Vocês podem conversar enquanto estiverem em ${placeName.ifBlank { "este local" }}. As mensagens somem em 24 horas, exceto se vocês se tornarem amigos.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF8F99A7),
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (person.relationship == "none") {
+                    Surface(color = NiteflowSurfaceAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f).clickable { onAddFriend() }) {
+                        Row(modifier = Modifier.padding(vertical = 11.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = null, tint = NiteflowTextPrimary, modifier = Modifier.size(15.dp))
+                            Text("Adicionar", color = NiteflowTextPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
+                        }
+                    }
+                }
+                Surface(color = NiteflowSurfaceAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f).clickable { confirmBlock = true }) {
+                    Text("Bloquear", color = NiteflowDanger, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp))
+                }
+            }
+            Text(
+                "Denunciar usuário",
+                color = NiteflowDanger,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { onReport() }.padding(horizontal = 12.dp, vertical = 12.dp)
+            )
             Surface(
                 color = NiteflowAccent,
                 shape = RoundedCornerShape(14.dp),
@@ -4779,17 +6848,41 @@ private fun AnonymousContactOverlay(
                     Text("Iniciar conversa anônima", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = NiteflowBackground, modifier = Modifier.padding(start = 8.dp))
                 }
             }
-            Row(modifier = Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Flag, contentDescription = null, tint = Color(0xFF8E98A6), modifier = Modifier.size(13.dp))
-                    Text("Denunciar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF8E98A6), modifier = Modifier.padding(start = 5.dp))
-                }
-                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFF8E98A6), modifier = Modifier.size(13.dp))
-                    Text("Bloquear", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF8E98A6), modifier = Modifier.padding(start = 5.dp))
-                }
+        }
+    }
+    if (confirmBlock) {
+        AlertDialog(
+            onDismissRequest = { confirmBlock = false },
+            containerColor = Color(0xFF171D25),
+            title = { Text("Bloquear esta pessoa?", color = NiteflowTextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text("Ela não aparecerá mais para você, mesmo que vocês estejam no mesmo local. A conversa anônima será apagada.", color = NiteflowTextSecondary) },
+            confirmButton = { Text("Bloquear", color = NiteflowDanger, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { confirmBlock = false; onBlock() }.padding(10.dp)) },
+            dismissButton = { Text("Cancelar", color = NiteflowTextSecondary, modifier = Modifier.clickable { confirmBlock = false }.padding(10.dp)) }
+        )
+    }
+}
+
+@Composable
+private fun AnonymousAvatar(person: PresenceSyncClient.AnonymousPerson, size: androidx.compose.ui.unit.Dp) {
+    val imageLoader = rememberNiteflowImageLoader()
+    val ring = when (person.gender) {
+        "male" -> PresenceBlue
+        "female" -> NiteflowAccent
+        "other" -> NiteflowWarning
+        else -> NiteflowAccent
+    }
+    Box(modifier = Modifier.size(size)) {
+        Box(
+            modifier = Modifier.fillMaxSize().clip(CircleShape).background(ring).padding(2.dp).clip(CircleShape).background(NiteflowSurfaceAlt),
+            contentAlignment = Alignment.Center
+        ) {
+            if (person.avatarUrl != null) {
+                AsyncImage(model = person.avatarUrl, imageLoader = imageLoader, contentDescription = "Foto anônima", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                Icon(Icons.Default.Person, contentDescription = null, tint = NiteflowTextSecondary, modifier = Modifier.size(size * 0.48f))
             }
         }
+        Box(modifier = Modifier.align(Alignment.BottomEnd).size(size * 0.23f).clip(CircleShape).background(LiveLow).border(2.dp, NiteflowElevated, CircleShape))
     }
 }
 
@@ -4808,6 +6901,7 @@ private fun FriendChatScreen(
     onLoadOlder: () -> Unit,
     onRemove: () -> Unit,
     onBlock: () -> Unit,
+    onReportMessage: (ChatMessage) -> Unit,
     onClose: () -> Unit
 ) {
     var showProfile by remember(friend.uid) { mutableStateOf(false) }
@@ -4817,28 +6911,30 @@ private fun FriendChatScreen(
     LaunchedEffect(messages.lastOrNull()?.id) {
         if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex + if (hasMore) 1 else 0)
     }
-    Column(modifier = Modifier.fillMaxSize().background(NiteflowBackground).safeDrawingPadding()) {
+    Column(modifier = Modifier.fillMaxSize().imePadding().background(NiteflowBackground)) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(68.dp).border(0.5.dp, Color(0xFF1F2630)),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Box(modifier = Modifier.size(52.dp).clickable { onClose() }, contentAlignment = Alignment.Center) {
-                Text("‹", color = Color(0xFFF2F1ED), style = MaterialTheme.typography.headlineMedium)
-            }
-            Row(modifier = Modifier.weight(1f).clickable { showProfile = true }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SocialAvatar(friend.name, friend.photoUrl, friend.lastSeenAt)
-                Column {
-                    Text(friend.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED), maxLines = 1)
-                    Text(if (online) "Online agora" else "@${friend.username}", style = MaterialTheme.typography.bodySmall, color = if (online) Color(0xFF4CFF9A) else NiteflowTextMuted)
+            ChatHeaderAction(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onClose)
+            Row(
+                modifier = Modifier.weight(1f).clickable { showProfile = true },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SocialAvatar(friend.name, friend.photoUrl, friend.lastSeenAt, avatarSize = 36.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(friend.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (online) "Online agora" else "@${friend.username}", style = MaterialTheme.typography.bodySmall, color = if (online) NiteflowSuccess else NiteflowTextSecondary, maxLines = 1)
                 }
             }
-            Box(modifier = Modifier.size(52.dp).clickable { showProfile = true }, contentAlignment = Alignment.Center) {
-                Text("•••", color = NiteflowTextMuted, style = MaterialTheme.typography.titleMedium)
-            }
+            ChatHeaderAction(Icons.Default.MoreVert, "Opções da conversa", onClick = { showProfile = true })
         }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NiteflowDivider))
         error?.let {
-            Surface(color = Color(0xFF3A2027), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                Text(it, color = Color(0xFFFFA7B2), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+            Surface(color = NiteflowDanger.copy(alpha = 0.12f), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(horizontal = NiteflowSpacing.md, vertical = NiteflowSpacing.xs)) {
+                Text(it, color = NiteflowDanger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(NiteflowSpacing.sm))
             }
         }
         if (loading && messages.isEmpty()) {
@@ -4847,10 +6943,10 @@ private fun FriendChatScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 state = listState,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 10.dp, bottom = 8.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 10.dp)
             ) {
                 if (hasMore) item(key = "load-older") {
                     TextButton(
@@ -4863,10 +6959,11 @@ private fun FriendChatScreen(
                     }
                 }
                 if (messages.isEmpty()) item {
-                    Column(modifier = Modifier.fillMaxWidth().padding(top = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        SocialAvatar(friend.name, friend.photoUrl, friend.lastSeenAt)
-                        Text("Você e ${friend.name} agora são amigos", style = MaterialTheme.typography.labelLarge, color = Color(0xFFF2F1ED), modifier = Modifier.padding(top = 12.dp))
-                        Text("Envie a primeira mensagem.", style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, modifier = Modifier.padding(top = 4.dp))
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 44.dp, start = 28.dp, end = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        SocialAvatar(friend.name, friend.photoUrl, friend.lastSeenAt, avatarSize = 72.dp)
+                        Text(friend.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary, modifier = Modifier.padding(top = 12.dp))
+                        Text("@${friend.username}", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 2.dp))
+                        Text("Vocês são amigos no Niteflow", style = MaterialTheme.typography.bodyMedium, color = NiteflowTextSecondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
                     }
                 }
                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
@@ -4876,63 +6973,26 @@ private fun FriendChatScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = NiteflowTextMuted,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                            modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp)
                         )
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromMe) Arrangement.End else Arrangement.Start) {
-                        Surface(
-                            color = if (message.fromMe) NiteflowAccent else Color(0xFF1F2630),
-                            shape = RoundedCornerShape(17.dp),
-                            modifier = Modifier.fillMaxWidth(0.78f)
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                                Text(message.text, style = MaterialTheme.typography.bodyMedium, color = if (message.fromMe) NiteflowBackground else Color(0xFFF2F1ED))
-                                Text(
-                                    text = when {
-                                        !message.fromMe -> message.time
-                                        message.read -> "${message.time} · Lida"
-                                        else -> "${message.time} · Enviada"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (message.fromMe) NiteflowBackground.copy(alpha = 0.58f) else Color(0xFF6B7280),
-                                    modifier = Modifier.align(Alignment.End).padding(top = 3.dp)
-                                )
-                            }
-                        }
-                    }
+                    val startsGroup = index == 0 || messages[index - 1].fromMe != message.fromMe
+                    ChatMessageBubble(
+                        message = message,
+                        showReadStatus = index == messages.lastIndex && message.fromMe,
+                        onReport = if (!message.fromMe && message.remoteId.isNotBlank()) ({ onReportMessage(message) }) else null,
+                        modifier = Modifier.padding(top = if (startsGroup) 6.dp else 0.dp)
+                    )
                 }
             }
         }
-        Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-            androidx.compose.material3.OutlinedTextField(
-                value = draft,
-                onValueChange = { onDraftChange(it.take(1000)) },
-                placeholder = { Text("Mensagem para ${friend.name}...", color = NiteflowTextMuted, style = MaterialTheme.typography.bodyMedium) },
-                supportingText = if (draft.length >= 900) ({ Text("${draft.length}/1000", color = NiteflowTextMuted) }) else null,
-                minLines = 1,
-                maxLines = 4,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { if (draft.isNotBlank() && !sending) onSend() }),
-                shape = RoundedCornerShape(18.dp),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color(0xFFF2F1ED)),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = Color(0xFF1F2630), focusedContainerColor = Color(0xFF1F2630),
-                    unfocusedBorderColor = Color(0xFF2E3440), focusedBorderColor = NiteflowAccent,
-                    unfocusedTextColor = Color(0xFFF2F1ED), focusedTextColor = Color(0xFFF2F1ED)
-                ),
-                modifier = Modifier.weight(1f)
-            )
-            Surface(
-                color = if (draft.isBlank() || sending) Color(0xFF29313C) else NiteflowAccent,
-                shape = CircleShape,
-                modifier = Modifier.size(48.dp).clickable(enabled = draft.isNotBlank() && !sending) { onSend() }
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    if (sending) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = NiteflowTextMuted)
-                    else Text("↑", color = if (draft.isBlank()) NiteflowTextMuted else NiteflowBackground, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        ChatComposer(
+            value = draft,
+            placeholder = "Mensagem para ${friend.name}",
+            sending = sending,
+            onValueChange = onDraftChange,
+            onSend = onSend
+        )
     }
     if (showProfile) {
         AlertDialog(
@@ -4940,8 +7000,8 @@ private fun FriendChatScreen(
             title = { Text(friend.name) },
             text = { Text("@${friend.username}\n${friend.bio.ifBlank { "Amigo no Niteflow" }}") },
             confirmButton = { TextButton(onClick = { showProfile = false; confirmAction = "remove" }) { Text("Remover amizade") } },
-            dismissButton = { TextButton(onClick = { showProfile = false; confirmAction = "block" }) { Text("Bloquear", color = Color(0xFFFF6B7A)) } },
-            containerColor = Color(0xFF1B222C), titleContentColor = Color(0xFFF2F1ED), textContentColor = NiteflowTextMuted
+            dismissButton = { TextButton(onClick = { showProfile = false; confirmAction = "block" }) { Text("Bloquear", color = NiteflowDanger) } },
+            containerColor = NiteflowElevated, titleContentColor = NiteflowTextPrimary, textContentColor = NiteflowTextSecondary
         )
     }
     confirmAction?.let { action ->
@@ -4949,10 +7009,125 @@ private fun FriendChatScreen(
             onDismissRequest = { confirmAction = null },
             title = { Text(if (action == "block") "Bloquear ${friend.name}?" else "Remover amizade?") },
             text = { Text(if (action == "block") "As mensagens e novos pedidos serão interrompidos." else "A conversa deixará de ficar disponível para ambos.") },
-            confirmButton = { TextButton(onClick = { if (action == "block") onBlock() else onRemove(); confirmAction = null }) { Text("Confirmar", color = Color(0xFFFF6B7A)) } },
+            confirmButton = { TextButton(onClick = { if (action == "block") onBlock() else onRemove(); confirmAction = null }) { Text("Confirmar", color = NiteflowDanger) } },
             dismissButton = { TextButton(onClick = { confirmAction = null }) { Text("Cancelar") } },
-            containerColor = Color(0xFF1B222C), titleContentColor = Color(0xFFF2F1ED), textContentColor = NiteflowTextMuted
+            containerColor = NiteflowElevated, titleContentColor = NiteflowTextPrimary, textContentColor = NiteflowTextSecondary
         )
+    }
+}
+
+@Composable
+private fun ChatHeaderAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Box(modifier = Modifier.size(44.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription, tint = NiteflowTextPrimary, modifier = Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun ChatMessageBubble(
+    message: ChatMessage,
+    showSender: Boolean = false,
+    showReadStatus: Boolean = false,
+    onReport: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = if (message.fromMe) Alignment.End else Alignment.Start
+    ) {
+        Surface(
+            color = if (message.fromMe) NiteflowAccent else NiteflowElevated,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.widthIn(max = 288.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                if (showSender && !message.fromMe && !message.userName.isNullOrBlank()) {
+                    Text(message.userName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = NiteflowAccent, modifier = Modifier.padding(bottom = 2.dp))
+                }
+                Text(
+                    message.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (message.fromMe) NiteflowBackground else NiteflowTextPrimary
+                )
+            }
+        }
+        if (showReadStatus && message.fromMe) {
+            Text(
+                text = if (message.read) "Visto · ${message.time}" else "Enviado · ${message.time}",
+                style = MaterialTheme.typography.labelSmall,
+                color = NiteflowTextMuted,
+                modifier = Modifier.padding(top = 3.dp, end = 4.dp)
+            )
+        }
+        if (onReport != null) {
+            Text(
+                text = "Denunciar mensagem",
+                style = MaterialTheme.typography.labelSmall,
+                color = NiteflowDanger,
+                modifier = Modifier.clickable { onReport() }.padding(top = 3.dp, start = 4.dp, bottom = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatComposer(
+    value: String,
+    placeholder: String,
+    sending: Boolean,
+    onValueChange: (String) -> Unit,
+    onSend: () -> Unit
+) {
+    val enabled = value.isNotBlank() && !sending
+    Surface(color = NiteflowBackground, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = Color.Transparent,
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, NiteflowDivider),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = { onValueChange(it.take(1000)) },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = NiteflowTextPrimary),
+                        cursorBrush = SolidColor(NiteflowAccent),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { if (enabled) onSend() }),
+                        minLines = 1,
+                        maxLines = 4,
+                        decorationBox = { innerTextField ->
+                            Box {
+                                if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = NiteflowTextMuted)
+                                innerTextField()
+                            }
+                        },
+                        modifier = Modifier.weight(1f).padding(start = 16.dp, top = 13.dp, bottom = 13.dp, end = 8.dp)
+                    )
+                    if (sending) {
+                        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = NiteflowAccent)
+                        }
+                    } else if (value.isNotBlank()) {
+                        Text(
+                            "Enviar",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = NiteflowAccent,
+                            modifier = Modifier.clickable(enabled = enabled) { onSend() }.padding(horizontal = 14.dp, vertical = 13.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -4979,56 +7154,55 @@ private fun ChatOverlayClone(
     draft: String,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
+    onReportMessage: (ChatMessage) -> Unit,
+    onOptions: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize().background(NiteflowBackground)) {
+    Column(modifier = Modifier.fillMaxSize().imePadding().background(NiteflowBackground)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp).border(0.5.dp, Color(0xFF1F2630)),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = Color(0xFFF2F1ED))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted)
+            ChatHeaderAction(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onClick = onClose)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text("X", color = NiteflowTextMuted, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(end = 12.dp).clickable { onClose() })
+            if (onOptions != null) ChatHeaderAction(Icons.Default.MoreVert, "Opções", onClick = onOptions)
         }
-        LazyColumn(modifier = Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NiteflowDivider))
+        LazyColumn(
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 10.dp)
+        ) {
             if (messages.isEmpty()) {
                 item {
-                    Text("Nenhuma mensagem ainda. Comece a conversa.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6B7280), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 20.dp))
+                    NiteflowEmptyState(
+                        title = "Comece a conversa",
+                        message = "Ainda não há mensagens aqui. Diga um oi para quem está por perto.",
+                        modifier = Modifier.padding(top = NiteflowSpacing.xl)
+                    )
                 }
             }
-            items(messages) { message ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromMe) Arrangement.End else Arrangement.Start) {
-                    Surface(
-                        color = if (message.fromMe) NiteflowAccent else Color(0xFF1F2630),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(0.78f)
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
-                            if (!message.fromMe && message.userName != null) {
-                                Text(message.userName, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted)
-                            }
-                            Text(message.text, style = MaterialTheme.typography.bodyMedium, color = if (message.fromMe) NiteflowBackground else Color(0xFFF2F1ED))
-                            Text(message.time, style = MaterialTheme.typography.bodySmall, color = if (message.fromMe) NiteflowBackground.copy(alpha = 0.5f) else Color(0xFF5B6472), modifier = Modifier.align(Alignment.End).padding(top = 3.dp))
-                        }
-                    }
-                }
+            itemsIndexed(messages) { index, message ->
+                val startsGroup = index == 0 || messages[index - 1].fromMe != message.fromMe
+                ChatMessageBubble(
+                    message = message,
+                    showSender = true,
+                    onReport = if (!message.fromMe && message.remoteId.isNotBlank()) ({ onReportMessage(message) }) else null,
+                    modifier = Modifier.padding(top = if (startsGroup) 6.dp else 0.dp)
+                )
             }
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            InputBox(value = draft, placeholder = "Escrever mensagem...", onValueChange = onDraftChange, modifier = Modifier.weight(1f))
-            Surface(
-                color = NiteflowAccent,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(38.dp).clickable { onSend() }
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Text("→", color = NiteflowBackground, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        ChatComposer(
+            value = draft,
+            placeholder = "Escrever mensagem",
+            sending = false,
+            onValueChange = onDraftChange,
+            onSend = onSend
+        )
     }
 }
 
@@ -5036,7 +7210,8 @@ private fun ChatOverlayClone(
 private fun BottomNavBar(screen: RootScreen, socialUnreadCount: Int, onSelect: (RootScreen) -> Unit) {
     Surface(color = NiteflowBackground, modifier = Modifier.navigationBarsPadding()) {
         Column {
-            Row(modifier = Modifier.fillMaxWidth().border(0.5.dp, Color(0xFF1F2630)).padding(top = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceAround) {
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(NiteflowDivider))
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 3.dp), horizontalArrangement = Arrangement.SpaceAround) {
                 val tabs = listOf(
                     Triple(RootScreen.Home, Icons.Default.LocationOn, "Perto"),
                     Triple(RootScreen.Events, Icons.Default.Flag, "Eventos"),
@@ -5044,14 +7219,14 @@ private fun BottomNavBar(screen: RootScreen, socialUnreadCount: Int, onSelect: (
                     Triple(RootScreen.Profile, Icons.Default.Person, "Perfil")
                 )
                 tabs.forEach { (item, icon, label) ->
-                    val active = screen == item
+                    val active = screen == item || (item == RootScreen.Profile && screen in setOf(RootScreen.Settings, RootScreen.Developer))
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.weight(1f).height(52.dp).clickable { onSelect(item) },
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        modifier = Modifier.weight(1f).height(50.dp).clickable { onSelect(item) },
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Box {
-                            Icon(icon, contentDescription = label, tint = if (active) NiteflowAccent else TabInactive, modifier = Modifier.size(21.dp))
+                            Icon(icon, contentDescription = label, tint = if (active) NiteflowTextPrimary else TabInactive, modifier = Modifier.size(22.dp))
                             if (item == RootScreen.Friends && socialUnreadCount > 0) {
                                 Box(
                                     modifier = Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-6).dp).size(18.dp).clip(CircleShape).background(NiteflowAccent),
@@ -5059,19 +7234,16 @@ private fun BottomNavBar(screen: RootScreen, socialUnreadCount: Int, onSelect: (
                                 ) { Text(if (socialUnreadCount > 9) "9+" else socialUnreadCount.toString(), style = MaterialTheme.typography.labelSmall, color = NiteflowBackground, fontWeight = FontWeight.Black) }
                             }
                         }
-                        Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = if (active) NiteflowAccent else TabInactive)
+                        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = if (active) NiteflowTextPrimary else TabInactive)
                     }
                 }
-            }
-            Box(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
-                Box(modifier = Modifier.width(120.dp).height(4.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xFF3A414D)))
             }
         }
     }
 }
 
 @Composable
-private fun TogglePill(mode: MapListMode, onModeChange: (MapListMode) -> Unit, modifier: Modifier = Modifier) {
+private fun TogglePill(mode: MapListMode, onModeChange: (MapListMode) -> Unit, mapLabel: String = "Mapa", modifier: Modifier = Modifier) {
     Surface(
         color = Color(0xDD171B22),
         shape = RoundedCornerShape(999.dp),
@@ -5079,7 +7251,7 @@ private fun TogglePill(mode: MapListMode, onModeChange: (MapListMode) -> Unit, m
         modifier = modifier
     ) {
         Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            ToggleButton("Mapa", selected = mode == MapListMode.Map) { onModeChange(MapListMode.Map) }
+            ToggleButton(mapLabel, selected = mode == MapListMode.Map) { onModeChange(MapListMode.Map) }
             ToggleButton("Lista", selected = mode == MapListMode.List) { onModeChange(MapListMode.List) }
         }
     }
@@ -5125,7 +7297,7 @@ private fun StoryAvatar(title: String, active: Boolean, onClick: () -> Unit, hue
                     contentScale = ContentScale.Crop
                 )
             } else {
-                Text(if (title == "Seu story") "+" else title.take(1), color = if (active) Color(0xFFF2F1ED) else Color(0xFF5B6472), style = MaterialTheme.typography.titleMedium)
+                Text(if (title == "Publicar") "+" else title.take(1), color = if (active) Color(0xFFF2F1ED) else Color(0xFF5B6472), style = MaterialTheme.typography.titleMedium)
             }
         }
         Text(title, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -5139,13 +7311,14 @@ private fun RoundIconButton(
     badgeText: String = "",
     onClick: () -> Unit
 ) {
-    Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF1F2630)).clickable { onClick() }, contentAlignment = Alignment.Center) {
-        icon()
+    Box(modifier = Modifier.size(44.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(NiteflowElevated), contentAlignment = Alignment.Center) {
+            icon()
+        }
         if (showBadge) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = 2.dp, y = (-2).dp)
                     .clip(CircleShape)
                     .background(NiteflowAccent)
                     .padding(horizontal = 3.dp, vertical = 1.dp)
@@ -5177,18 +7350,27 @@ private fun FilterChip(
 
 @Composable
 private fun PlaceRowItem(place: Place, present: Boolean, onClick: () -> Unit) {
-    val level = occupancyColor(place.occupancyPct)
     val photoUrl = place.photoUrl
     val imageLoader = rememberNiteflowImageLoader()
-    Row(
+    Surface(
+        color = NiteflowElevated,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, if (present) NiteflowAccent.copy(alpha = 0.45f) else NiteflowDivider),
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(38.dp).clip(CircleShape)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .then(if (present) Modifier.border(2.dp, NiteflowAccent, CircleShape) else Modifier)
+        ) {
             if (photoUrl != null) {
                 AsyncImage(model = photoUrl, imageLoader = imageLoader, contentDescription = place.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
@@ -5196,23 +7378,25 @@ private fun PlaceRowItem(place: Place, present: Boolean, onClick: () -> Unit) {
                     Text(place.category.take(1), color = TabInactive, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                 }
             }
-            if (present) {
-                Box(modifier = Modifier.matchParentSize().drawBehind {
-                    drawCircle(NiteflowAccent, radius = size.minDimension / 2f, style = Stroke(width = 3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 3f))))
-                })
-            }
-            Box(modifier = Modifier.align(Alignment.BottomEnd).size(10.dp).clip(CircleShape).background(level).border(2.dp, NiteflowBackground, CircleShape))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(place.name, style = MaterialTheme.typography.labelLarge, color = Color(0xFFF2F1ED), fontWeight = FontWeight.Bold)
-            Text("${if (present) "Voce esta aqui . " else ""}${place.category} . ${place.distance} . ${formatReviews(place.reviews)} avaliacoes", style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(place.name, style = MaterialTheme.typography.labelLarge, color = Color(0xFFF2F1ED), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (present) {
+                    Surface(color = NiteflowAccent.copy(alpha = 0.16f), shape = RoundedCornerShape(999.dp)) {
+                        Text("VOCÊ", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = NiteflowAccent, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    }
+                }
+            }
+            Text("${place.category} · ${place.distance}", style = MaterialTheme.typography.bodySmall, color = NiteflowTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${formatReviews(place.reviews)} avaliações", style = MaterialTheme.typography.labelSmall, color = NiteflowTextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Icon(Icons.Default.Star, contentDescription = null, tint = RatingGold, modifier = Modifier.size(10.dp))
                 Text(formatRating(place.rating), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = Color(0xFFF2F1ED))
             }
-            Text("${place.occupancyPct}%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = level)
+        }
         }
     }
 }
@@ -5246,27 +7430,18 @@ private fun FriendRow(friend: Friend, onOpenChat: () -> Unit, onMore: () -> Unit
             else -> "visto recentemente"
         }
     } ?: "offline"
-    Surface(
-        color = Color(0xFF161B22),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color(0xFF26303C)),
-        modifier = Modifier.fillMaxWidth().clickable { onOpenChat() }
-    ) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(color = Color.Transparent, modifier = Modifier.fillMaxWidth().clickable { onOpenChat() }) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             SocialAvatar(friend.name, friend.photoUrl, friend.lastSeenAt)
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(friend.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(friend.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = NiteflowTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (friend.unreadCount > 0) Surface(color = NiteflowAccent, shape = CircleShape) { Text(friend.unreadCount.toString(), style = MaterialTheme.typography.labelSmall, color = NiteflowBackground, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) }
                 }
-                Text("@${friend.username}", style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(lastSeen, style = MaterialTheme.typography.labelSmall, color = if (lastSeen == "online agora") Color(0xFF4CFF9A) else Color(0xFF6B7280), modifier = Modifier.padding(top = 2.dp))
+                Text("@${friend.username} · $lastSeen", style = MaterialTheme.typography.bodyMedium, color = if (lastSeen == "online agora") NiteflowSuccess else NiteflowTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }
-            Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(NiteflowAccent).clickable { onOpenChat() }, contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Conversar com ${friend.name}", tint = NiteflowBackground, modifier = Modifier.size(18.dp))
-            }
-            Box(modifier = Modifier.size(36.dp).clip(CircleShape).clickable { onMore() }, contentAlignment = Alignment.Center) {
-                Text("⋮", style = MaterialTheme.typography.titleMedium, color = NiteflowTextMuted)
+            Box(modifier = Modifier.size(44.dp).clip(CircleShape).clickable { onMore() }, contentAlignment = Alignment.Center) {
+                Text("•••", style = MaterialTheme.typography.labelMedium, color = NiteflowTextMuted)
             }
         }
     }
@@ -5275,11 +7450,13 @@ private fun FriendRow(friend: Friend, onOpenChat: () -> Unit, onMore: () -> Unit
 @Composable
 private fun NotificationRow(
     notification: NotificationItem,
+    timeRefresh: Long,
     placePhotoUrl: String?,
     onOpen: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val imageLoader = rememberNiteflowImageLoader()
+    val displayTime = notification.createdAt?.let { relativeEventTime(it, java.time.Instant.ofEpochMilli(timeRefresh)) } ?: notification.time
     Surface(
         color = if (notification.read) Color.Transparent else Color(0x661F2630),
         shape = RoundedCornerShape(12.dp),
@@ -5305,18 +7482,23 @@ private fun NotificationRow(
                     Text(notification.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFFF2F1ED))
                 }
                 Text(notification.body, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted, modifier = Modifier.padding(top = 2.dp))
-                Text(notification.time, style = MaterialTheme.typography.bodySmall, color = TabInactive, modifier = Modifier.padding(top = 3.dp))
+                Text(displayTime, style = MaterialTheme.typography.bodySmall, color = TabInactive, modifier = Modifier.padding(top = 3.dp))
             }
-            Text("X", color = TabInactive, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clickable { onDismiss() })
+            Box(modifier = Modifier.size(44.dp).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                Text("×", color = NiteflowTextMuted, style = MaterialTheme.typography.titleMedium)
+            }
         }
     }
 }
 
 @Composable
 private fun StatBlock(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.titleLarge, color = Color(0xFFF2F1ED))
-        Text(label, style = MaterialTheme.typography.bodySmall, color = NiteflowTextMuted)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = NiteflowSpacing.sm),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NiteflowTextPrimary)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = NiteflowTextSecondary, modifier = Modifier.padding(top = 1.dp))
     }
 }
 
@@ -5324,9 +7506,9 @@ private fun StatBlock(label: String, value: String) {
 private fun ActionChip(label: String, filled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: (@Composable () -> Unit)? = null) {
     Surface(
         color = if (filled) NiteflowAccent else Color.Transparent,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.5.dp, if (filled) NiteflowAccent else CardBorder),
-        modifier = modifier.clickable { onClick() }
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, if (filled) NiteflowAccent else NiteflowDivider),
+        modifier = modifier.heightIn(min = 44.dp).clickable { onClick() }
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
@@ -5341,7 +7523,7 @@ private fun ActionChip(label: String, filled: Boolean, onClick: () -> Unit, modi
                 label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = if (filled) NiteflowBackground else Color(0xFFF2F1ED),
+                color = if (filled) NiteflowBackground else NiteflowTextPrimary,
                 textAlign = TextAlign.Center
             )
         }
@@ -5363,16 +7545,16 @@ private fun InputBox(value: String, placeholder: String, onValueChange: (String)
         onValueChange = onValueChange,
         singleLine = true,
         placeholder = { Text(placeholder, color = NiteflowTextMuted, style = MaterialTheme.typography.bodyMedium) },
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color(0xFFF2F1ED)),
-        shape = RoundedCornerShape(12.dp),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = NiteflowTextPrimary),
+        shape = MaterialTheme.shapes.medium,
         modifier = modifier,
         colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-            unfocusedContainerColor = Color(0xFF1F2630),
-            focusedContainerColor = Color(0xFF1F2630),
-            unfocusedBorderColor = Color(0xFF2E3440),
-            focusedBorderColor = Color(0xFF2E3440),
-            unfocusedTextColor = Color(0xFFF2F1ED),
-            focusedTextColor = Color(0xFFF2F1ED)
+            unfocusedContainerColor = NiteflowElevated,
+            focusedContainerColor = NiteflowElevated,
+            unfocusedBorderColor = Color.Transparent,
+            focusedBorderColor = NiteflowAccent,
+            unfocusedTextColor = NiteflowTextPrimary,
+            focusedTextColor = NiteflowTextPrimary
         )
     )
 }
@@ -5400,33 +7582,15 @@ private fun friendStatus(
     }
 }
 
-private fun formatReviews(n: Int): String = if (n >= 1000) "${String.format("%.1f", n / 1000f).replace('.', ',')} mil" else n.toString()
-private fun formatRating(n: Double): String = String.format("%.1f", n).replace('.', ',')
+private val ptBrLocale: java.util.Locale = java.util.Locale.forLanguageTag("pt-BR")
 
-private fun truncateName(name: String, maxLength: Int): String =
-    if (name.length <= maxLength) name else "${name.take(maxLength - 1)}…"
-
-/** Rótulo deliberadamente curto no mapa; o nome completo está nos cartões/lista. */
-private fun shortMapName(name: String): String {
-    val words = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-    return when {
-        words.isEmpty() -> "Local"
-        words.size == 1 -> words.first()
-        words.first().length + words[1].length <= 13 -> "${words[0]} ${words[1]}"
-        else -> words.first()
-    }
-}
+private fun formatReviews(n: Int): String = if (n >= 1000) "${String.format(ptBrLocale, "%.1f", n / 1000f)} mil" else n.toString()
+private fun formatRating(n: Double): String = String.format(ptBrLocale, "%.1f", n)
 
 private fun occupancyColor(pct: Int): Color = when {
     pct >= 70 -> LiveHigh
     pct >= 40 -> LiveMedium
     else -> LiveLow
-}
-
-private fun openingStatusColor(isOpenNow: Boolean?): Color = when (isOpenNow) {
-    true -> LiveLow
-    false -> LiveHigh
-    null -> Color(0xFF737B89)
 }
 
 private fun occupancyLabel(pct: Int): String = when {
@@ -5487,83 +7651,6 @@ private fun recalcDistances(
     places.addAll(updated)
 }
 
-/**
- * Score de relevância [0..1] de um lugar para o bubble map, combinando
- * proximidade (peso 0.65) e popularidade por reviews (peso 0.35).
- * Quando a distância ainda não foi calculada (sem localização do usuário),
- * cai para a popularidade apenas, mantendo o comportamento antigo.
- */
-private fun bubbleScore(place: Place): Float {
-    val popularityNorm = min(1f, (ln((place.reviews + 1).toDouble()) / ln(10.0)).toFloat() / 3f)
-    val distMeters = parseDistance(place.distance)
-    return if (distMeters > 0f) {
-        // 1/(1+km): 1.0 a 0m, 0.5 a 1km, decaindo suavemente com a distância.
-        val closenessNorm = 1f / (1f + distMeters / 1000f)
-        0.65f * closenessNorm + 0.35f * popularityNorm
-    } else {
-        popularityNorm
-    }
-}
-
-private fun bubbleDiameter(place: Place): Float {
-    val score = bubbleScore(place)
-    val size = 52f + score * 76f
-    return min(128f, max(52f, size))
-}
-
-private fun layoutBubbles(items: List<Place>): List<BubbleNode> {
-    val width = 328f
-    val height = 400f
-    val cx = width / 2f
-    val cy = height / 2f
-    data class MutableNode(val place: Place, var x: Float, var y: Float, val r: Float, val d: Float)
-    // Ordena por relevância: lugares mais relevantes (maiores bolhas)
-    // recebem os primeiros índices e ficam mais perto do centro do anel.
-    val sorted = items.sortedByDescending { bubbleScore(it) }
-    val nodes = sorted.mapIndexed { index, place ->
-        val angle = (index / sorted.size.toFloat()) * (2f * PI.toFloat()) + sin(index * 12.9f) * 0.3f
-        val radius = 70f + ((index * 37) % (min(width, height) / 2f - 90f))
-        val d = bubbleDiameter(place)
-        MutableNode(place, cx + cos(angle) * radius, cy + sin(angle) * radius, d / 2f, d)
-    }
-    repeat(260) {
-        for (i in nodes.indices) {
-            for (j in i + 1 until nodes.size) {
-                val a = nodes[i]
-                val b = nodes[j]
-                val dx = b.x - a.x
-                val dy = b.y - a.y
-                val dist = sqrt(dx * dx + dy * dy).takeIf { it > 0.01f } ?: 0.01f
-                val minDist = a.r + b.r + 8f
-                if (dist < minDist) {
-                    val overlap = (minDist - dist) / 2f
-                    val ux = dx / dist
-                    val uy = dy / dist
-                    a.x -= ux * overlap
-                    a.y -= uy * overlap
-                    b.x += ux * overlap
-                    b.y += uy * overlap
-                }
-            }
-        }
-        nodes.forEach { node ->
-            val dx = node.x - cx
-            val dy = node.y - cy
-            val dist = sqrt(dx * dx + dy * dy).takeIf { it > 0.01f } ?: 0.01f
-            val minCenterDist = 42f + node.r
-            if (dist < minCenterDist) {
-                val ux = dx / dist
-                val uy = dy / dist
-                node.x = cx + ux * minCenterDist
-                node.y = cy + uy * minCenterDist
-            }
-            node.x = node.x.coerceIn(node.r + 6f, width - node.r - 6f)
-            node.y = node.y.coerceIn(node.r + 6f, height - node.r - 6f)
-        }
-    }
-    return nodes.map { BubbleNode(it.place, it.x, it.y, it.d) }
-}
-
 private fun EventRepository.Event.toEventItem(): EventItem {
     val mine = creatorId == FirebaseAuth.getInstance().currentUser?.uid
     return EventItem(
@@ -5610,12 +7697,18 @@ private fun SocialRepository.Profile.toFriend() = Friend(
     lastMessageFromMe = lastMessageFromMe
 )
 
-private fun relativeEventTime(instant: java.time.Instant): String {
-    val minutes = Duration.between(instant, java.time.Instant.now()).toMinutes().coerceAtLeast(0)
+private fun relativeEventTime(instant: java.time.Instant, now: java.time.Instant = java.time.Instant.now()): String {
+    val minutes = Duration.between(instant, now).toMinutes().coerceAtLeast(0)
+    val hours = minutes / 60
+    val days = hours / 24
     return when {
         minutes < 1 -> "agora"
         minutes < 60 -> "há ${minutes}min"
-        else -> "há ${minutes / 60}h"
+        hours < 24 -> "há ${hours}h"
+        days < 7 -> "há $days ${if (days == 1L) "dia" else "dias"}"
+        else -> java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")
+            .withZone(java.time.ZoneId.systemDefault())
+            .format(instant)
     }
 }
 
@@ -5632,6 +7725,16 @@ private fun movementStatusName(percent: Int): String = when {
     percent >= 65 -> "Muito movimentado"
     percent >= 40 -> "Movimento moderado"
     else -> "Pouco movimentado"
+}
+
+internal fun liveMovementStatusName(place: Place): String {
+    val providerLabel = place.liveMovementLabel
+        ?.replace(Regex("^em\\s+tempo\\s+real\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    return providerLabel?.replaceFirstChar { char ->
+        if (char.isLowerCase()) char.titlecase(ptBrLocale) else char.toString()
+    } ?: movementStatusName(place.occupancyPct)
 }
 
 private fun isNear(userLat: Double, userLng: Double, eventLat: Double, eventLng: Double): Boolean =

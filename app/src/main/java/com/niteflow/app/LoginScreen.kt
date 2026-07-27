@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -59,6 +60,7 @@ import androidx.compose.foundation.Image
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
@@ -70,6 +72,7 @@ private val LoginBackground = Color(0xFF0D1117)
 private val LoginText = Color(0xFFF2F1ED)
 private val LoginMuted = Color(0xFF8B93A1)
 private val LegalMuted = Color(0xFF5B6472)
+private const val LEGAL_BASE_URL = "https://niteflow-legal.weberson-desenvolved.chatgpt.site"
 // Famílias separadas preservam os pesos definidos pelo arquivo variável, sem
 // deixar o resolvedor do Android cair no corte regular.
 private val InterRegular = FontFamily(Font(
@@ -108,7 +111,7 @@ fun LoginScreen(firebaseConfigured: Boolean, onSignedIn: () -> Unit) {
             BubbleHero()
             AuriaMark()
             Text(
-                "Auria",
+                "Niteflow",
                 color = LoginText,
                 fontFamily = SoraExtraBold,
                 fontSize = 27.sp,
@@ -216,6 +219,7 @@ internal fun AuriaMark(
 
 @Composable
 private fun LoginActions(loading: Boolean, onClick: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 20.dp)) {
         Surface(
             Modifier.fillMaxWidth().clip(CircleShape).clickable(enabled = !loading, onClick = onClick),
@@ -249,19 +253,24 @@ private fun LoginActions(loading: Boolean, onClick: () -> Unit) {
             }
         }
         Text(
-            buildAnnotatedString {
-                append("Ao continuar, você concorda com os ")
-                withStyle(SpanStyle(color = LoginMuted, fontWeight = FontWeight.SemiBold)) { append("Termos de uso") }
-                append(" e a ")
-                withStyle(SpanStyle(color = LoginMuted, fontWeight = FontWeight.SemiBold)) { append("Política de privacidade") }
-                append(".")
-            },
+            "Ao continuar, você concorda com os Termos de uso.",
             color = LegalMuted,
             fontFamily = InterRegular,
             fontSize = 11.sp,
             textAlign = TextAlign.Center,
             lineHeight = 16.5.sp,
             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 18.dp)
+                .clickable { uriHandler.openUri("$LEGAL_BASE_URL/terms") }
+        )
+        Text(
+            "Leia também a Política de privacidade.",
+            color = LegalMuted,
+            fontFamily = InterRegular,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            lineHeight = 16.5.sp,
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp)
+                .clickable { uriHandler.openUri("$LEGAL_BASE_URL/privacy") }
         )
     }
 }
@@ -269,7 +278,7 @@ private fun LoginActions(loading: Boolean, onClick: () -> Unit) {
 private suspend fun signInWithGoogle(context: Context, onSignedIn: () -> Unit, onFinished: () -> Unit) {
     try {
         val webClientId = if (BuildConfig.FIREBASE_WEB_CLIENT_ID.isNotBlank()) BuildConfig.FIREBASE_WEB_CLIENT_ID
-        else context.resources.getIdentifier("default_web_client_id", "string", context.packageName).takeIf { it != 0 }?.let(context::getString).orEmpty()
+        else context.getString(R.string.default_web_client_id)
         require(webClientId.isNotBlank()) { "Configure FIREBASE_WEB_CLIENT_ID ou google-services.json" }
         val option = GetGoogleIdOption.Builder().setServerClientId(webClientId).setFilterByAuthorizedAccounts(false).build()
         val result = CredentialManager.create(context).getCredential(context, GetCredentialRequest.Builder().addCredentialOption(option).build())
@@ -282,6 +291,9 @@ private suspend fun signInWithGoogle(context: Context, onSignedIn: () -> Unit, o
                 else Toast.makeText(context, it.exception?.localizedMessage ?: "Não foi possível entrar", Toast.LENGTH_LONG).show()
             }
         } else onFinished()
+    } catch (_: NoCredentialException) {
+        onFinished()
+        Toast.makeText(context, "Nenhuma conta Google disponível", Toast.LENGTH_LONG).show()
     } catch (e: Exception) {
         onFinished()
         Toast.makeText(context, e.localizedMessage ?: "Não foi possível entrar com Google", Toast.LENGTH_LONG).show()

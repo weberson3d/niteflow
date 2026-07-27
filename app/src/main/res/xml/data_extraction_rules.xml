@@ -5,15 +5,15 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="niteflow_location.xml"/>
+        <exclude domain="sharedpref" path="profile.xml"/>
+        <exclude domain="sharedpref" path="notification_delivery.xml"/>
+        <exclude domain="sharedpref" path="notification_permission.xml"/>
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="niteflow_location.xml"/>
+        <exclude domain="sharedpref" path="profile.xml"/>
+        <exclude domain="sharedpref" path="notification_delivery.xml"/>
+        <exclude domain="sharedpref" path="notification_permission.xml"/>
     </device-transfer>
-    -->
 </data-extraction-rules>

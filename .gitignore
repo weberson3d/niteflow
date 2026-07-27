@@ -1,6 +1,7 @@
 *.iml
 .gradle
 /local.properties
+/google-places.local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -11,6 +12,12 @@
 /build
 /captures
 app/auria-debug.jks
+/keystore.properties
+/*-release-key.jks
 .externalNativeBuild
 .cxx
 local.properties
+.kotlin/errors/
+.visual-check/
+app/*.jks.generated-backup
+/legal-site/

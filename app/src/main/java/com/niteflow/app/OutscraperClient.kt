@@ -1,25 +1,65 @@
 package com.niteflow.app
 
 import android.util.Log
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 internal object OutscraperClient {
-    private const val BASE_URL = "https://api.outscraper.com/google-maps-search"
-    private val apiKey = BuildConfig.OUTSCRAPER_API_KEY
+    private const val API = "${SupabaseClient.SUPABASE_URL}/functions/v1/live-movement-api"
+    // Falha fechada: nenhuma consulta ao provedor é iniciada antes de o
+    // servidor confirmar explicitamente o estado global desta sessão.
+    @Volatile private var callsEnabled = false
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .build()
+
+    internal fun setCallsEnabled(enabled: Boolean) {
+        callsEnabled = enabled
+    }
+
+    internal fun areCallsEnabled(): Boolean = callsEnabled
+
+    suspend fun syncCallsEnabled(): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(API)
+            .header("Authorization", "Bearer ${firebaseToken()}")
+            .header("apikey", SupabaseClient.ANON_KEY)
+            .post(
+                JSONObject()
+                    .put("action", "status")
+                    .toString()
+                    .toRequestBody("application/json".toMediaType())
+            )
+            .build()
+        val enabled = runCatching {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    error("Estado da Outscraper ${response.code}: $body")
+                }
+                JSONObject(body).optBoolean("outscraper_enabled", false)
+            }
+        }.getOrElse {
+            Log.w(TAG, "Não foi possível sincronizar o estado global; chamadas permanecem bloqueadas", it)
+            false
+        }
+        callsEnabled = enabled
+        enabled
+    }
 
     data class Result(
         val percent: Int?,
@@ -31,29 +71,27 @@ internal object OutscraperClient {
     )
 
     suspend fun fetch(place: Place): Result = withContext(Dispatchers.IO) {
-        val startedAt = System.currentTimeMillis()
-        require(apiKey.isNotBlank()) { "OUTSCRAPER_API_KEY ausente" }
+        check(callsEnabled) { "Chamadas da Outscraper bloqueadas no modo desenvolvedor" }
         val placeId = place.placeId
-        val url = BASE_URL.toHttpUrl().newBuilder()
-            // A busca apenas por place_id pode reutilizar um snapshot antigo do
-            // Outscraper. A documentação recomenda localizar a busca. Nome +
-            // endereço + coordenadas força uma busca individual no Maps local.
-            .addQueryParameter("query", localizedQuery(place))
-            .addQueryParameter("limit", "1")
-            .addQueryParameter("async", "false")
-            .addQueryParameter("language", "pt-BR")
-            .addQueryParameter("region", "BR")
-            .apply {
-                if (place.latitude != 0.0 || place.longitude != 0.0) {
-                    addQueryParameter("coordinates", "${place.latitude},${place.longitude}")
-                }
-            }
+        val payload = JSONObject()
+            .put("place_id", placeId)
+            .put("name", place.name)
+            .put("address", place.searchAddress ?: "")
+            .put("latitude", place.latitude)
+            .put("longitude", place.longitude)
+        val request = Request.Builder().url(API)
+            .header("Authorization", "Bearer ${firebaseToken()}")
+            .header("apikey", SupabaseClient.ANON_KEY)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        val request = Request.Builder().url(url).header("X-API-KEY", apiKey).get().build()
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                SupabaseClient.recordApiCall("outscraper", "live_place", "error", response.code, System.currentTimeMillis() - startedAt, placeId = placeId, error = body.take(500))
+                if (response.code == 423) {
+                    // O servidor é a fonte da verdade. Interrompe também a
+                    // rodada local para não repetir requisições bloqueadas.
+                    callsEnabled = false
+                }
                 error("Outscraper ${response.code}: $body")
             }
             val place = firstPlace(JSONObject(body))
@@ -69,8 +107,17 @@ internal object OutscraperClient {
                     "historicalPercent=${result.historicalPercentAtFetch} " +
                     "hasCurrentPopular=${place.opt("current_popular_times") is JSONObject}"
             )
-            SupabaseClient.recordApiCall("outscraper", "live_place", if (result.hasLiveData) "success" else "empty", response.code, System.currentTimeMillis() - startedAt, placeId = placeId)
             result
+        }
+    }
+
+    private suspend fun firebaseToken(): String = suspendCancellableCoroutine { continuation ->
+        val user = FirebaseAuth.getInstance().currentUser
+            ?: return@suspendCancellableCoroutine continuation.resumeWithException(IllegalStateException("Usuário não autenticado"))
+        user.getIdToken(false).addOnCompleteListener { task ->
+            val token = if (task.isSuccessful) task.result?.token else null
+            if (token != null) continuation.resume(token)
+            else continuation.resumeWithException(task.exception ?: IllegalStateException("Token indisponível"))
         }
     }
 

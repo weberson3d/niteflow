@@ -4,6 +4,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import java.util.Locale
 
 /**
  * Cálculos de distância geográfica real.
@@ -45,7 +46,7 @@ object DistanceUtils {
         meters < 1000.0 -> "${meters.toInt()} m"
         meters < 10_000.0 -> {
             val km = meters / 1000.0
-            String.format("%.1f", km).replace('.', ',') + " km"
+            String.format(Locale.forLanguageTag("pt-BR"), "%.1f", km) + " km"
         }
         else -> "${(meters / 1000).toInt()} km"
     }

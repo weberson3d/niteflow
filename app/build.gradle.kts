@@ -12,6 +12,18 @@ if (rootProject.file("app/google-services.json").exists()) {
 val localProperties = Properties().apply {
     rootProject.file("local.properties").inputStream().use { load(it) }
 }
+val googlePlacesLocalProperties = Properties().apply {
+    rootProject.file("google-places.local.properties")
+        .takeIf { it.exists() }
+        ?.inputStream()
+        ?.use { load(it) }
+}
+val releaseKeystoreProperties = Properties().apply {
+    rootProject.file("keystore.properties")
+        .takeIf { it.exists() }
+        ?.inputStream()
+        ?.use { load(it) }
+}
 
 android {
     namespace = "com.niteflow.app"
@@ -28,10 +40,6 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        val googlePlacesApiKey = localProperties.getProperty("GOOGLE_PLACES_API_KEY", "")
-        buildConfigField("String", "GOOGLE_PLACES_API_KEY", "\"$googlePlacesApiKey\"")
-        val outscraperApiKey = localProperties.getProperty("OUTSCRAPER_API_KEY", "")
-        buildConfigField("String", "OUTSCRAPER_API_KEY", "\"$outscraperApiKey\"")
         val firebaseWebClientId = localProperties.getProperty("FIREBASE_WEB_CLIENT_ID", "")
         buildConfigField("String", "FIREBASE_WEB_CLIENT_ID", "\"$firebaseWebClientId\"")
 
@@ -54,6 +62,19 @@ android {
             keyAlias = "auria-debug"
             keyPassword = "android"
         }
+        if (releaseKeystoreProperties.isNotEmpty()) {
+            create("release") {
+                val releaseStoreFile = releaseKeystoreProperties.getProperty("storeFile")
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseKeystoreProperties.getProperty("storePassword")
+                keyAlias = releaseKeystoreProperties.getProperty("keyAlias")
+                keyPassword = releaseKeystoreProperties.getProperty("keyPassword")
+                releaseKeystoreProperties.getProperty("storeType")?.let { storeType = it }
+            }
+        }
+    }
+    if (releaseKeystoreProperties.isNotEmpty()) {
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

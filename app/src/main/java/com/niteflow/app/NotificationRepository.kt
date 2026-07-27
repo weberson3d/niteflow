@@ -110,8 +110,8 @@ internal object NotificationRepository {
         val user = FirebaseAuth.getInstance().currentUser ?: error("Usuário não autenticado")
         return suspendCancellableCoroutine { continuation ->
             user.getIdToken(false).addOnCompleteListener { task ->
-                val token = task.result?.token
-                if (task.isSuccessful && token != null) continuation.resume(token)
+                val token = if (task.isSuccessful) task.result?.token else null
+                if (token != null) continuation.resume(token)
                 else continuation.resumeWithException(task.exception ?: IllegalStateException("Token indisponível"))
             }
         }

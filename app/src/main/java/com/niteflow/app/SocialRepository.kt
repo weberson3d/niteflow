@@ -28,6 +28,7 @@ internal object SocialRepository {
         val displayName: String,
         val avatarUrl: String?,
         val bio: String,
+        val gender: String = "unspecified",
         val lastSeenAt: Instant?,
         val relationship: String = "none",
         val unreadCount: Int = 0,
@@ -54,9 +55,10 @@ internal object SocialRepository {
     )
     data class MessagePage(val messages: List<Message>, val hasMore: Boolean)
 
-    suspend fun syncProfile(displayName: String, bio: String, avatarUrl: String?) = action(
+    suspend fun syncProfile(displayName: String, bio: String, avatarUrl: String?, gender: String = "unspecified") = action(
         "sync_profile",
-        extra = JSONObject().put("display_name", displayName).put("bio", bio).put("avatar_url", avatarUrl ?: JSONObject.NULL)
+        extra = JSONObject().put("display_name", displayName).put("bio", bio)
+            .put("avatar_url", avatarUrl ?: JSONObject.NULL).put("gender", gender)
     )
 
     suspend fun heartbeat() = action("heartbeat")
@@ -85,6 +87,23 @@ internal object SocialRepository {
     suspend fun removeFriend(userId: String) = action("remove", userId)
     suspend fun block(userId: String) = action("block", userId)
     suspend fun unblock(userId: String) = action("unblock", userId)
+    suspend fun reportUser(userId: String, reason: String) = action(
+        "report",
+        userId,
+        JSONObject().put("content_type", "user").put("reason", reason.trim().take(500))
+    )
+    suspend fun reportContent(contentType: String, contentId: String, reason: String, userId: String? = null) {
+        require(contentType in setOf("message", "story", "event")) { "Tipo de conteúdo inválido" }
+        require(contentId.isNotBlank()) { "Conteúdo inválido" }
+        action(
+            "report",
+            userId,
+            JSONObject()
+                .put("content_type", contentType)
+                .put("content_id", contentId.take(120))
+                .put("reason", reason.trim().take(500))
+        )
+    }
 
     suspend fun fetchMessages(friendId: String, before: Instant? = null, limit: Int = 60): MessagePage = withContext(Dispatchers.IO) {
         val cursor = before?.let { "&before=${encode(it.toString())}" }.orEmpty()
@@ -145,6 +164,7 @@ internal object SocialRepository {
         displayName = optString("display_name", "Usuário"),
         avatarUrl = optString("avatar_url").takeIf { it.isNotBlank() },
         bio = optString("bio"),
+        gender = optString("gender", "unspecified"),
         lastSeenAt = optString("last_seen_at").takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() },
         relationship = optString("relationship", "none"),
         unreadCount = optInt("unread_count", 0),
