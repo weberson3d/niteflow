@@ -1,53 +1,53 @@
 package com.niteflow.app
 
 import android.location.Location
-import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.tan
 
-/** Chama o mapeamento protegido; o APK nunca recebe a chave do Google Places. */
+/** Consulta somente o estado do catálogo compartilhado já existente no Supabase. */
 internal object CatalogMappingClient {
-    private const val API = "${SupabaseClient.SUPABASE_URL}/functions/v1/catalog-api"
+    private const val RADIUS_METERS = 2000.0
+    private const val EARTH_METERS = 6378137.0
     private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()
 
     data class Result(val areaKey: String, val googleSearchExecuted: Boolean, val placesSaved: Int, val status: String)
 
     suspend fun ensureMapped(location: Location): Result = withContext(Dispatchers.IO) {
-        val token = token()
-        val payload = JSONObject().put("latitude", location.latitude).put("longitude", location.longitude)
-        val request = Request.Builder().url(API)
-            .header("Authorization", "Bearer $token")
+        val areaKey = areaKey(location.latitude, location.longitude)
+        val encoded = URLEncoder.encode(areaKey, StandardCharsets.UTF_8.toString())
+        val request = Request.Builder()
+            .url("${SupabaseClient.SUPABASE_URL}/rest/v1/area_cache?area_key=eq.$encoded&select=area_key,status,places_count")
             .header("apikey", SupabaseClient.ANON_KEY)
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .header("Authorization", "Bearer ${SupabaseClient.ANON_KEY}")
+            .get()
             .build()
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
-            val result = JSONObject(body.ifBlank { "{}" })
-            if (!response.isSuccessful && response.code != 202) throw IllegalStateException(result.optString("error", "Não foi possível mapear esta área"))
+            if (!response.isSuccessful) throw IllegalStateException("Não foi possível consultar esta área")
+            val result = JSONArray(body).optJSONObject(0) ?: JSONObject()
             Result(
-                areaKey = result.optString("area_key"),
-                googleSearchExecuted = result.optBoolean("google_search_executed"),
-                placesSaved = result.optInt("places_saved"),
-                status = result.optString("status", "mapping")
+                areaKey = areaKey,
+                googleSearchExecuted = false,
+                placesSaved = result.optInt("places_count"),
+                status = result.optString("status", "awaiting_backend")
             )
         }
     }
 
-    private suspend fun token(): String = suspendCancellableCoroutine { continuation ->
-        val user = FirebaseAuth.getInstance().currentUser ?: return@suspendCancellableCoroutine continuation.resumeWithException(IllegalStateException("Usuário não autenticado"))
-        user.getIdToken(false).addOnCompleteListener { task ->
-            val token = if (task.isSuccessful) task.result?.token else null
-            if (token != null) continuation.resume(token)
-            else continuation.resumeWithException(task.exception ?: IllegalStateException("Token indisponível"))
-        }
+    private fun areaKey(latitude: Double, longitude: Double): String {
+        val latitudeRad = latitude.coerceIn(-85.0, 85.0) * Math.PI / 180.0
+        val x = EARTH_METERS * longitude * Math.PI / 180.0
+        val y = EARTH_METERS * ln(tan(Math.PI / 4.0 + latitudeRad / 2.0))
+        return "g2_${floor(x / RADIUS_METERS).toInt()}_${floor(y / RADIUS_METERS).toInt()}"
     }
 }

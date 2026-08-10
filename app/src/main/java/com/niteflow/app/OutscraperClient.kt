@@ -1,172 +1,24 @@
 package com.niteflow.app
 
-import android.util.Log
-import com.google.firebase.auth.FirebaseAuth
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 internal object OutscraperClient {
-    private const val API = "${SupabaseClient.SUPABASE_URL}/functions/v1/live-movement-api"
-    // Falha fechada: nenhuma consulta ao provedor é iniciada antes de o
-    // servidor confirmar explicitamente o estado global desta sessão.
-    @Volatile private var callsEnabled = false
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .build()
+    // O celular nunca inicia consultas à Outscraper. O objeto permanece apenas
+    // com utilitários puros para interpretar o cache normalizado do Supabase.
+    internal fun setCallsEnabled(@Suppress("UNUSED_PARAMETER") enabled: Boolean) = Unit
 
-    internal fun setCallsEnabled(enabled: Boolean) {
-        callsEnabled = enabled
-    }
+    internal fun areCallsEnabled(): Boolean = false
 
-    internal fun areCallsEnabled(): Boolean = callsEnabled
-
-    suspend fun syncCallsEnabled(): Boolean = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(API)
-            .header("Authorization", "Bearer ${firebaseToken()}")
-            .header("apikey", SupabaseClient.ANON_KEY)
-            .post(
-                JSONObject()
-                    .put("action", "status")
-                    .toString()
-                    .toRequestBody("application/json".toMediaType())
-            )
-            .build()
-        val enabled = runCatching {
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    error("Estado da Outscraper ${response.code}: $body")
-                }
-                JSONObject(body).optBoolean("outscraper_enabled", false)
-            }
-        }.getOrElse {
-            Log.w(TAG, "Não foi possível sincronizar o estado global; chamadas permanecem bloqueadas", it)
-            false
-        }
-        callsEnabled = enabled
-        enabled
-    }
-
-    data class Result(
-        val percent: Int?,
-        val payload: JSONObject,
-        val hasLiveData: Boolean,
-        val isOpen: Boolean?,
-        val liveLabel: String?,
-        val historicalPercentAtFetch: Int?
-    )
-
-    suspend fun fetch(place: Place): Result = withContext(Dispatchers.IO) {
-        check(callsEnabled) { "Chamadas da Outscraper bloqueadas no modo desenvolvedor" }
-        val placeId = place.placeId
-        val payload = JSONObject()
-            .put("place_id", placeId)
-            .put("name", place.name)
-            .put("address", place.searchAddress ?: "")
-            .put("latitude", place.latitude)
-            .put("longitude", place.longitude)
-        val request = Request.Builder().url(API)
-            .header("Authorization", "Bearer ${firebaseToken()}")
-            .header("apikey", SupabaseClient.ANON_KEY)
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-        client.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                if (response.code == 423) {
-                    // O servidor é a fonte da verdade. Interrompe também a
-                    // rodada local para não repetir requisições bloqueadas.
-                    callsEnabled = false
-                }
-                error("Outscraper ${response.code}: $body")
-            }
-            val place = firstPlace(JSONObject(body))
-            val returnedPlaceId = place.optString("place_id")
-            require(returnedPlaceId == placeId) {
-                "Outscraper retornou outro lugar: esperado=$placeId recebido=$returnedPlaceId"
-            }
-            val result = parse(place, Instant.now())
-            Log.i(
-                TAG,
-                "placeId=$placeId returnedPlaceId=${place.optString("place_id")} " +
-                    "hasLive=${result.hasLiveData} livePercent=${result.percent} " +
-                    "historicalPercent=${result.historicalPercentAtFetch} " +
-                    "hasCurrentPopular=${place.opt("current_popular_times") is JSONObject}"
-            )
-            result
-        }
-    }
-
-    private suspend fun firebaseToken(): String = suspendCancellableCoroutine { continuation ->
-        val user = FirebaseAuth.getInstance().currentUser
-            ?: return@suspendCancellableCoroutine continuation.resumeWithException(IllegalStateException("Usuário não autenticado"))
-        user.getIdToken(false).addOnCompleteListener { task ->
-            val token = if (task.isSuccessful) task.result?.token else null
-            if (token != null) continuation.resume(token)
-            else continuation.resumeWithException(task.exception ?: IllegalStateException("Token indisponível"))
-        }
-    }
+    suspend fun syncCallsEnabled(): Boolean = false
 
     internal fun localizedQuery(place: Place): String = listOfNotNull(
         place.name.trim().takeIf { it.isNotBlank() },
         place.searchAddress?.trim()?.takeIf { it.isNotBlank() }
     ).joinToString(", ")
 
-    private fun firstPlace(root: JSONObject): JSONObject {
-        val data = root.opt("data")
-        return when (data) {
-            is JSONArray -> {
-                val first = data.opt(0)
-                when (first) {
-                    is JSONObject -> first
-                    is JSONArray -> first.optJSONObject(0) ?: JSONObject()
-                    else -> JSONObject()
-                }
-            }
-            else -> JSONObject()
-        }
-    }
-
-    private fun parse(place: JSONObject, now: Instant): Result {
-        val popular = place.optJSONArray("popular_times")
-        val current = place.opt("current_popular_times") ?: place.opt("live_popular_times")
-        val liveObject = current as? JSONObject
-        val liveFromPopular = (0 until (popular?.length() ?: 0))
-            .asSequence()
-            .mapNotNull { popular?.optJSONObject(it) }
-            .firstOrNull { it.optString("day").equals("live", ignoreCase = true) }
-        val liveCandidate = liveObject ?: liveFromPopular
-        // O Outscraper pode devolver um bloco `day: live` antigo dentro de uma
-        // resposta recém-consultada. Só o tratamos como ao vivo quando a hora
-        // reportada é a atual ou a imediatamente anterior (tolerância da virada).
-        val effectiveLive = liveCandidate?.takeIf { isLiveEntryCurrent(place, it, now) }
-        val percent = effectiveLive?.let { readPercent(it) }
-            ?: place.optInt("current_popular_times_percentage", -1).takeIf { it in 0..100 }
-        val hasLive = percent != null && effectiveLive != null
-        val isOpen = if (hasLive) true else null
-        val label = effectiveLive
-            ?.let { live ->
-                sequenceOf("title", "label", "status")
-                    .map { key -> live.optString(key).trim() }
-                    .firstOrNull { it.isNotBlank() }
-            }
-            ?.let(::formatLiveLabel)
-        return Result(percent, place, hasLive, isOpen, label, historicalPercentAt(place, now))
-    }
 
     internal fun hasCurrentLiveEntry(payload: JSONObject, instant: Instant): Boolean {
         val popular = payload.optJSONArray("popular_times")
@@ -260,8 +112,6 @@ internal object OutscraperClient {
     private fun googleDay(javaDay: Int): Int = if (javaDay == 7) 7 else javaDay
 
     private val PLACE_ZONE = ZoneId.of("America/Fortaleza")
-    private const val TAG = "Niteflow.Outscraper"
-
     private fun readPercent(obj: JSONObject): Int? {
         val keys = listOf("percentage", "percent", "occupancy", "current_percentage")
         for (key in keys) {

@@ -1,0 +1,12 @@
+{
+  "auth": {
+    "providers": {
+      "anonymous": true,
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Gremlin",
+        "supportEmail": "costasotreq@gmail.com"
+      }
+    }
+  }
+}

@@ -1,7 +1,12 @@
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:drawable="@drawable/app_icon"
-        android:width="72dp"
-        android:height="72dp"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFF7A1A"
+        android:pathData="M54,18C34,18 20,34 20,54C20,75 35,90 56,90C70,90 82,83 89,72L89,51L55,51L55,64L74,64C70,72 63,76 55,76C43,76 34,67 34,54C34,41 43,32 55,32C63,32 69,35 74,41L85,31C77,22 66,18 54,18Z" />
+    <path
+        android:fillColor="#FF241109"
+        android:pathData="M62,37a4,4 0,1 0,8 0a4,4 0,1 0,-8 0" />
+</vector>

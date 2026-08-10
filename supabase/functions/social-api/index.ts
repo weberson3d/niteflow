@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { firebaseIdentity } from "../_shared/firebase.ts";
 
-const FIREBASE_WEB_API_KEY = "AIzaSyC2zq58NsiDheJzyM4fAUsMmGYemLBbysI";
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type",
@@ -11,32 +11,12 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   headers: { ...cors, "Content-Type": "application/json" },
 });
 
-async function firebaseUser(req: Request) {
-  const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
-  if (!token) throw new Error("missing_token");
-  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_WEB_API_KEY}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ idToken: token }),
-  });
-  if (!response.ok) throw new Error("invalid_token");
-  const payload = await response.json();
-  const account = payload.users?.[0];
-  if (!account?.localId) throw new Error("invalid_user");
-  return {
-    uid: String(account.localId),
-    name: String(account.displayName || account.email?.split("@")[0] || "Usuário"),
-    email: String(account.email || ""),
-    picture: account.photoUrl ? String(account.photoUrl) : null,
-  };
-}
-
 function slug(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9._]/g, "").replace(/^[._]+|[._]+$/g, "").slice(0, 20) || "niteflow";
 }
 
-async function notify(db: ReturnType<typeof createClient>, recipientId: string, type: string, title: string, body: string, data: Record<string, unknown>, dedupeKey: string) {
+async function notify(db: any, recipientId: string, type: string, title: string, body: string, data: Record<string, unknown>, dedupeKey: string) {
   const { error } = await db.from("app_notifications").insert({
     recipient_id: recipientId,
     type,
@@ -52,7 +32,7 @@ async function notify(db: ReturnType<typeof createClient>, recipientId: string, 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const auth = await firebaseUser(req);
+    const auth = await firebaseIdentity(req);
     const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const url = new URL(req.url);
 
@@ -110,7 +90,8 @@ Deno.serve(async (req) => {
       const { data: requestProfiles } = requestUserIds.length ? await db.from("social_profiles").select("user_id,username,display_name,avatar_url,bio,last_seen_at").in("user_id", requestUserIds) : { data: [] };
       const profileById = new Map([...(profiles || []), ...(requestProfiles || [])].map((p) => [p.user_id, p]));
       const { data: unread } = await db.from("friend_messages").select("sender_id").eq("recipient_id", auth.uid).is("read_at", null);
-      const unreadCount = (unread || []).reduce((acc: Record<string, number>, row) => ({ ...acc, [row.sender_id]: (acc[row.sender_id] || 0) + 1 }), {});
+      const unreadCount: Record<string, number> = {};
+      for (const row of unread || []) unreadCount[row.sender_id] = (unreadCount[row.sender_id] || 0) + 1;
       const { data: recentMessages } = ids.length
         ? await db.from("friend_messages").select("sender_id,recipient_id,body,created_at")
             .or(`sender_id.eq.${auth.uid},recipient_id.eq.${auth.uid}`)

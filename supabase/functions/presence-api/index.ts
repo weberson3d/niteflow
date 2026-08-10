@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { firebaseIdentity } from "../_shared/firebase.ts";
 
-const FIREBASE_WEB_API_KEY = "AIzaSyC2zq58NsiDheJzyM4fAUsMmGYemLBbysI";
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-place-id, x-file-type",
@@ -11,21 +11,27 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   headers: { ...cors, "Content-Type": "application/json" },
 });
 
-async function firebaseIdentity(req: Request): Promise<{ uid: string; email: string }> {
-  const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
-  if (!token) throw new Error("missing_token");
-  const response = await fetch(
-    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_WEB_API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idToken: token }),
-    },
-  );
-  if (!response.ok) throw new Error("invalid_token");
-  const account = (await response.json()).users?.[0];
-  if (!account?.localId) throw new Error("invalid_user");
-  return { uid: String(account.localId), email: String(account.email || "").trim().toLowerCase() };
+async function boundedBody(req: Request, maxBytes: number) {
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Error("body_too_large");
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new Error("body_too_large");
+    }
+    chunks.push(value);
+  }
+  const result = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
+  return result;
 }
 
 function distanceMeters(aLat: number, aLng: number, bLat: number, bLng: number) {
@@ -69,6 +75,24 @@ function publicMessage(row: any, uid: string) {
   };
 }
 
+async function cleanupExpiredStories(db: any, now: string) {
+  const { data, error } = await db.from("place_stories").select("id,image_path")
+    .lte("expires_at", now).limit(100);
+  if (error) {
+    console.error("expired_place_story_lookup_failed", error.message);
+    return;
+  }
+  if (!data?.length) return;
+  const { error: storageError } = await db.storage.from("place-stories")
+    .remove(data.map((story: any) => story.image_path).filter(Boolean));
+  if (storageError) {
+    console.error("expired_place_story_storage_cleanup_failed", storageError.message);
+    return;
+  }
+  const { error: deleteError } = await db.from("place_stories").delete().in("id", data.map((story: any) => story.id));
+  if (deleteError) console.error("expired_place_story_cleanup_failed", deleteError.message);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -85,6 +109,7 @@ Deno.serve(async (req) => {
     const action = isStoryUpload ? "upload_story" : String(body.action || (req.method === "GET" ? "state" : ""));
     const now = new Date();
     const nowIso = now.toISOString();
+    if (["state", "public_stories", "upload_story"].includes(action)) await cleanupExpiredStories(db, nowIso);
 
     const activePresence = async () => {
       const { data, error } = await db.from("verified_place_presence").select("*")
@@ -215,7 +240,13 @@ Deno.serve(async (req) => {
         return json({ error: "place_mismatch" }, 403);
       }
       const fileType = req.headers.get("x-file-type") || "image/jpeg";
-      const bytes = new Uint8Array(await req.arrayBuffer());
+      const { data: rate } = await db.rpc("gremlin_consume_api_rate_limit", {
+        p_user_id: uid, p_api_name: "place_story_upload", p_limit: 20,
+        p_window_seconds: 3600, p_cost: 1,
+      });
+      if (rate?.allowed !== true) return json({ error: "rate_limited" }, 429);
+      const bytes = await boundedBody(req, 8_388_608).catch(() => null);
+      if (!bytes) return json({ error: "invalid_image" }, 400);
       if (!bytes.length || bytes.length > 8388608 || !["image/jpeg", "image/png", "image/webp"].includes(fileType)) {
         return json({ error: "invalid_image" }, 400);
       }
@@ -262,8 +293,8 @@ Deno.serve(async (req) => {
       const { error: upsertError } = await db.from("verified_place_presence").upsert({
         user_id: uid,
         place_id: place.place_id,
-        alias_id: sameSession ? previous.alias_id : crypto.randomUUID(),
-        verified_at: sameSession ? previous.verified_at : nowIso,
+        alias_id: sameSession ? previous!.alias_id : crypto.randomUUID(),
+        verified_at: sameSession ? previous!.verified_at : nowIso,
         last_verified_at: nowIso,
         // PostgreSQL timestamptz supports this value and all normal active
         // presence queries continue to work without special client access.
@@ -336,7 +367,7 @@ Deno.serve(async (req) => {
         outside_since: null,
         is_simulated: false,
       };
-      if (previous?.place_id !== nearest.place_id || new Date(previous.expires_at) <= now) {
+      if (!previous || previous.place_id !== nearest.place_id || new Date(previous.expires_at) <= now) {
         row.alias_id = crypto.randomUUID();
         row.verified_at = nowIso;
       } else {

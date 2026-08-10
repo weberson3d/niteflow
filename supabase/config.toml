@@ -4,9 +4,8 @@
 # working directory name when running `supabase init`.
 project_id = "nqdkjhvpchosgmdnaacf"
 
-# These functions authenticate Firebase ID tokens in their own handlers.
-# Supabase JWT verification must stay disabled at the Edge gateway, otherwise
-# valid Firebase sessions are rejected before the function can validate them.
+# User-facing functions authenticate Firebase ID tokens in their own handlers.
+# Provider functions require the service-role token and cannot be invoked by the APK.
 [functions.presence-api]
 verify_jwt = false
 
@@ -19,7 +18,22 @@ verify_jwt = false
 [functions.live-movement-api]
 verify_jwt = false
 
+[functions.gremlin-jobs]
+verify_jwt = false
+
+[functions.gremlin-api]
+verify_jwt = false
+
 [functions.account-api]
+verify_jwt = false
+
+[functions.developer-api]
+verify_jwt = false
+
+[functions.notification-api]
+verify_jwt = false
+
+[functions.event-api]
 verify_jwt = false
 
 [functions.legal-api]

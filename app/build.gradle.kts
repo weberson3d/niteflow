@@ -24,6 +24,8 @@ val releaseKeystoreProperties = Properties().apply {
         ?.inputStream()
         ?.use { load(it) }
 }
+val auriaDebugKeystore = rootProject.file("app/auria-debug.jks").takeIf { it.exists() }
+    ?: rootProject.file("../niteflow/app/auria-debug.jks")
 
 android {
     namespace = "com.niteflow.app"
@@ -57,7 +59,9 @@ android {
     }
     signingConfigs {
         getByName("debug") {
-            storeFile = rootProject.file("app/auria-debug.jks")
+            // Worktrees compartilham a chave de desenvolvimento autorizada para
+            // manter a mesma identidade Firebase sem duplicar material sensível.
+            storeFile = auriaDebugKeystore
             storePassword = "android"
             keyAlias = "auria-debug"
             keyPassword = "android"

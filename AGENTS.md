@@ -6,6 +6,15 @@
 - Módulo principal: `app`.
 - Não versionar arquivos locais, credenciais, keystores ou artefatos de build.
 
+## Especificação prioritária do produto
+
+- O produto deste worktree é o **Gremlin**.
+- A especificação autoritativa está em `docs/GREMLIN_PRODUCT_SPEC.md` e tem prioridade sobre nomes, navegação, fluxos e decisões de produto legadas do Niteflow/Atlas.
+- Implemente a especificação como produto funcional de ponta a ponta, não como demonstração visual.
+- Preserve somente infraestrutura e recursos legados que sejam compatíveis com a experiência e os limites definidos para o Gremlin.
+- Firebase é exclusivo para cadastro, login e recuperação de acesso. Perfis, preferências, catálogo, conteúdo, interações, recomendações, movimento e moderação pertencem ao Supabase.
+- Não declare uma função concluída sem validar navegação, persistência, carregamento, erro, offline, listas vazias e confirmação das ações relevantes.
+
 ## Configuração local
 
 - `local.properties` contém o caminho do Android SDK e as chaves locais.

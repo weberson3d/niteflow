@@ -144,38 +144,9 @@ object SupabaseClient {
     }
 
     internal suspend fun refreshLiveMovement(places: List<Place>): Map<String, LiveMovement> = withContext(Dispatchers.IO) {
-        val result = linkedMapOf<String, LiveMovement>()
-        for (place in places) {
-            // O controle do modo desenvolvedor pode ser alterado enquanto uma
-            // rodada está em andamento. Interrompe antes de iniciar o próximo
-            // lugar para garantir que nenhuma nova chamada seja criada.
-            if (!OutscraperClient.areCallsEnabled()) break
-            val existing = fetchLiveRow(place.placeId)
-            if (existing?.optBoolean("outscraper_disabled") == true) continue
-            if (existing != null && !needsLiveRefresh(existing)) {
-                existing.optInt("live_percent", -1)
-                    .takeIf { it >= 0 && cachedLiveIsCurrent(existing, Instant.now()) }
-                    ?.let {
-                    result[place.placeId] = LiveMovement(it, existing.optBoolean("has_live_data"), existing.optString("fetched_at"), liveLabel(existing), OutscraperClient.historicalPercentAt(existing.optJSONObject("live_payload") ?: JSONObject(), Instant.now()))
-                }
-                continue
-            }
-            try {
-                val live = OutscraperClient.fetch(place)
-                val now = Instant.now()
-                // A Edge Function e o gatilho do banco são os únicos
-                // responsáveis por persistir a leitura e seus contadores. O
-                // APK apenas consome o resultado; escrita direta é bloqueada
-                // corretamente pelas políticas do Supabase.
-                live.percent?.let { result[place.placeId] = LiveMovement(it, live.hasLiveData, now.toString(), live.liveLabel, live.historicalPercentAtFetch) }
-            } catch (error: Exception) {
-                // Desativar o provedor é uma ação esperada, não um erro do
-                // lugar. Não registra falha nem agenda nova tentativa.
-                if (!OutscraperClient.areCallsEnabled()) break
-                Log.w("LiveMovement", "Falha ao atualizar ${place.placeId}", error)
-            }
-        }
-        result
+        // O APK nunca inicia chamadas externas. Atualizações de provedor são
+        // tarefas compartilhadas do backend; o cliente lê somente o cache.
+        fetchCachedLiveMovement(places)
     }
 
     /** Reads only the cached live rows; it never calls Outscraper. */

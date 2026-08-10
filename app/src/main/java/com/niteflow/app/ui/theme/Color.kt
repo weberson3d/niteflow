@@ -2,20 +2,20 @@ package com.niteflow.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val NiteflowAccent = Color(0xFFFF5D73)
-val NiteflowBackground = Color(0xFF0D1117)
-val NiteflowSurface = Color(0xFF161B22)
-val NiteflowSurfaceAlt = Color(0xFF1F2630)
+val NiteflowAccent = Color(0xFFFF7A1A)
+val NiteflowBackground = Color(0xFF100D0B)
+val NiteflowSurface = Color(0xFF1A1613)
+val NiteflowSurfaceAlt = Color(0xFF24201C)
 val NiteflowTextMuted = Color(0xFF8B93A1)
-val CardBorder = Color(0xFF2E3440)
+val CardBorder = Color(0xFF352C26)
 
 // Cores semânticas. Telas e componentes devem preferir estes nomes em vez de
 // criar cores locais, mantendo contraste e hierarquia consistentes.
 val NiteflowTextPrimary = Color(0xFFF7F7F5)
 val NiteflowTextSecondary = Color(0xFFA6ADBA)
-val NiteflowDivider = Color(0xFF232A34)
-val NiteflowElevated = Color(0xFF181E27)
-val NiteflowPressed = Color(0xFF252D38)
+val NiteflowDivider = Color(0xFF302821)
+val NiteflowElevated = Color(0xFF211C18)
+val NiteflowPressed = Color(0xFF332921)
 val NiteflowSuccess = Color(0xFF35D07F)
 val NiteflowWarning = Color(0xFFF5B841)
 val NiteflowDanger = Color(0xFFFF6B7A)

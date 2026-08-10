@@ -212,91 +212,15 @@ class MainActivity : ComponentActivity() {
         NotificationCenter.createChannels(this)
         handleNotificationIntent(intent)
         enableEdgeToEdge()
-        window.statusBarColor = AndroidColor.rgb(13, 17, 23)
-        window.navigationBarColor = AndroidColor.rgb(13, 17, 23)
+        window.statusBarColor = AndroidColor.rgb(16, 13, 11)
+        window.navigationBarColor = AndroidColor.rgb(16, 13, 11)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
         setContent {
             NiteflowTheme {
-                // Gate de permissão: o app só avança para as telas principais
-                // quando a localização é concedida (pré-requisito do Niteflow).
-                val context = LocalContext.current
-                val firebaseConfigured = remember { FirebaseApp.initializeApp(context) != null }
-                val firebaseAuth = remember(firebaseConfigured) {
-                    if (firebaseConfigured) FirebaseAuth.getInstance() else null
-                }
-                var firebaseUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth?.currentUser) }
-                DisposableEffect(firebaseAuth) {
-                    if (firebaseAuth == null) {
-                        onDispose { }
-                    } else {
-                        val listener = FirebaseAuth.AuthStateListener { auth ->
-                            firebaseUser = auth.currentUser
-                        }
-                        firebaseAuth.addAuthStateListener(listener)
-                        onDispose { firebaseAuth.removeAuthStateListener(listener) }
-                    }
-                }
-                var locationPermissionGranted by remember {
-                    mutableStateOf(LocationClient.hasLocationPermission(context))
-                }
-                var notificationPromptVisible by remember { mutableStateOf(false) }
-                val notificationPermissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission()
-                ) { }
-                val authenticatedUser = firebaseUser?.toAuthenticatedUser()
-                LaunchedEffect(authenticatedUser?.uid, locationPermissionGranted) {
-                    val alreadyAsked = context.getSharedPreferences("notification_permission", MODE_PRIVATE)
-                        .getBoolean("asked", false)
-                    notificationPromptVisible = authenticatedUser != null && locationPermissionGranted &&
-                        Build.VERSION.SDK_INT >= 33 && !alreadyAsked &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                }
-                if (!firebaseConfigured || authenticatedUser == null) {
-                    LoginScreen(
-                        firebaseConfigured = firebaseConfigured,
-                        onSignedIn = { firebaseUser = firebaseAuth?.currentUser }
-                    )
-                } else if (locationPermissionGranted) {
-                    NearbyPlacesCloneApp(
-                        authenticatedUser = authenticatedUser,
-                        notificationTarget = pendingNotificationTarget,
-                        onNotificationTargetConsumed = { pendingNotificationTarget = null },
-                        onSignOut = {
-                            lifecycleScope.launch { runCatching { PresenceSyncClient.leave() } }
-                            firebaseAuth?.signOut()
-                        }
-                    )
-                    if (notificationPromptVisible) {
-                        AlertDialog(
-                            onDismissRequest = {
-                                context.getSharedPreferences("notification_permission", MODE_PRIVATE).edit().putBoolean("asked", true).apply()
-                                notificationPromptVisible = false
-                            },
-                            title = { Text("Ativar notificações?") },
-                            text = { Text("Receba mensagens, amizades, confirmação de presença e alertas quando um lugar estiver mais movimentado que o normal.") },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    context.getSharedPreferences("notification_permission", MODE_PRIVATE).edit().putBoolean("asked", true).apply()
-                                    notificationPromptVisible = false
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                }) { Text("Ativar") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = {
-                                    context.getSharedPreferences("notification_permission", MODE_PRIVATE).edit().putBoolean("asked", true).apply()
-                                    notificationPromptVisible = false
-                                }) { Text("Agora não") }
-                            }
-                        )
-                    }
-                } else {
-                    LocationPermissionGate(onGranted = { locationPermissionGranted = true })
-                }
+                GremlinEntry()
             }
         }
     }
